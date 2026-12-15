@@ -234,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         do {
             if latest.paused {
-                try FileManager.default.removeItem(at: file)
+                try removePauseMarker(file)
             } else {
                 try Data().write(to: file, options: .withoutOverwriting)
             }

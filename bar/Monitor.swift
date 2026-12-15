@@ -222,6 +222,21 @@ func proxyListening() -> Bool {
     return getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &len) == 0 && error == 0
 }
 
+// A user-created folder named PAUSE must never be recursively deleted.
+func removePauseMarker(_ file: URL) throws {
+    var info = stat()
+    guard lstat(file.path, &info) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM),
+                      userInfo: [NSLocalizedDescriptionKey: "请检查 PAUSE 标记。只能移除当前用户的普通文件。"])
+    }
+    guard unlink(file.path) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+}
+
 final class Monitor {
     private struct Runtime: Decodable {
         let pid: pid_t

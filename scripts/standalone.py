@@ -34,7 +34,7 @@ def prepare_state(home):
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & forbidden:
             raise SystemExit(f"Unsafe {directory.name} directory. Check owner, permissions and symlinks.")
     for entry in ca.iterdir():
-        if entry.name in {"config.yaml", "config.yml"} or entry.is_symlink():
+        if entry.name.casefold() in {"config.yaml", "config.yml"} or entry.is_symlink():
             raise SystemExit("Unexpected configuration or symlink in the dedicated CA directory.")
     return root
 

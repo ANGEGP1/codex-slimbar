@@ -95,7 +95,18 @@ import Foundation
         try write("healthcheck\n", "state/pause.by")
         precondition(read().automatic)
         precondition(m.read(now: t, probe: { false }).condition == .stopped)
-        try fm.removeItem(at: d.appendingPathComponent("PAUSE"))
+        let marker = d.appendingPathComponent("PAUSE")
+        try removePauseMarker(marker)
+        precondition(!fm.fileExists(atPath: marker.path))
+        try fm.createDirectory(at: marker, withIntermediateDirectories: false)
+        try write("keep", "PAUSE/untouched")
+        do { try removePauseMarker(marker); fatalError("Removed PAUSE directory") } catch {}
+        precondition(fm.fileExists(atPath: marker.appendingPathComponent("untouched").path))
+        try fm.moveItem(at: marker, to: d.appendingPathComponent("preserved"))
+        try fm.createSymbolicLink(at: marker, withDestinationURL: plist)
+        do { try removePauseMarker(marker); fatalError("Removed PAUSE symlink") } catch {}
+        precondition(fm.fileExists(atPath: marker.path) && fm.fileExists(atPath: plist.path))
+        try fm.removeItem(at: marker)
         try write(
             #"{"ts":"2026-12-14T16:20:06+0800","status":"DEGRADED","action":"restart-failed"}"#,
             "state/health.json")

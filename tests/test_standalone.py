@@ -33,9 +33,13 @@ class StandaloneTests(unittest.TestCase):
         root = app.prepare_state(self.home)
         for path in (root, root / "logs", root / "mitmproxy"):
             self.assertEqual(path.stat().st_mode & 0o777, 0o700)
-        (root / "mitmproxy/config.yaml").touch()
-        with self.assertRaises(SystemExit):
-            app.prepare_state(self.home)
+        for name in ("config.yaml", "Config.YaML", "CONFIG.YML"):
+            with self.subTest(name=name):
+                path = root / "mitmproxy" / name
+                path.touch()
+                with self.assertRaises(SystemExit):
+                    app.prepare_state(self.home)
+                path.unlink()
 
     def test_unsafe_directory_is_refused(self):
         root = app.prepare_state(self.home)
