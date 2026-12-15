@@ -4,10 +4,12 @@ struct Totals: Equatable {
     var before: Int64 = 0, after: Int64 = 0, count: Int64 = 0
     var tokBefore: Int64 = 0, tokAfter: Int64 = 0, tokenCount: Int64 = 0
 
-    fileprivate mutating func add(_ item: RewriteInfo, _ tokens: (Int64, Int64)?) {
-        before += item.before
-        after += item.after
-        count += 1
+    fileprivate mutating func add(_ item: RewriteInfo?, _ tokens: (Int64, Int64)?) {
+        if let item {
+            before += item.before
+            after += item.after
+            count += 1
+        }
         if let tokens {
             tokBefore += tokens.0
             tokAfter += tokens.1
@@ -62,12 +64,35 @@ final class StatsReader {
         let before: Int64, after: Int64
     }
 
+    // Compare parsed values, not JSON field order. Old copies may lack fields
+    // that a newer log supplies. A conflicting value means a distinct request.
+    private struct Details {
+        var full: Int64?, thumbs: Int64?, placeholders: Int64?, removed: Int64?
+        var ms: Int64?, tokBefore: Int64?, tokAfter: Int64?
+
+        var tokens: (Int64, Int64)? {
+            guard let tokBefore, let tokAfter else { return nil }
+            return (tokBefore, tokAfter)
+        }
+
+        func merging(_ other: Details) -> Details? {
+            var merged = self
+            for field in [\Details.full, \.thumbs, \.placeholders, \.removed, \.ms, \.tokBefore, \.tokAfter] {
+                guard let value = other[keyPath: field] else { continue }
+                if let old = self[keyPath: field], old != value { return nil }
+                merged[keyPath: field] = value
+            }
+            return merged
+        }
+    }
+
     private let live: URL, archive: URL
     private var previous: Stamp?
     private var archives: [Stamp] = []
     private var offset: UInt64 = 0
     private var tail = Data()
-    private var seen = Set<Key>()
+    private var seen = [Key: [Details]]()
+    private var failures = Set<Key>()
     private var result = UsageSnapshot()
     private var day = Date.distantPast, monday = Date.distantPast
     private var clock = Date.distantPast, nextEvent = Date.distantFuture
@@ -122,6 +147,7 @@ final class StatsReader {
                 offset = 0
                 tail.removeAll()
                 seen.removeAll()
+                failures.removeAll()
                 for file in files { _ = try scan(file, from: 0) }
             }
             if let current { offset = try scan(current, from: offset) }
@@ -182,7 +208,7 @@ final class StatsReader {
             "ws-verify-fail", "parse-error",
         ].contains(event) || (rewrite && obj["json_ok"] as? Bool == false) {
             if date > (result.lastFailure ?? .distantPast) { result.lastFailure = date }
-            if date >= day && seen.insert(Key(t: t, event: event, before: 0, after: 0)).inserted {
+            if date >= day && failures.insert(Key(t: t, event: event, before: 0, after: 0)).inserted {
                 result.failuresToday += 1
             }
             return
@@ -201,19 +227,35 @@ final class StatsReader {
             after = Int64((Double(before) * (1 - ratio)).rounded())
         }
         guard let after, after < before else { return }
+        let websocket = event == "ws-rewrite" || obj["transport"] as? String == "websocket"
+        var details = Details(full: number("full_kept"), thumbs: number("thumbs"),
+            placeholders: number("placeholders") ?? number("placeholder"), removed: number("removed"),
+            ms: number("ms"), tokBefore: number("tok_before"), tokAfter: number("tok_after"))
+        var newTransfer = true
+        var newTokens = true
+        if date >= monday {
+            let key = Key(t: t, event: websocket ? "ws-rewrite" : "rewrite", before: before, after: after)
+            if let matches = seen[key] {
+                for (index, old) in matches.enumerated() {
+                    guard let merged = old.merging(details) else { continue }
+                    details = merged
+                    seen[key]?[index] = merged
+                    newTransfer = false
+                    newTokens = old.tokens == nil
+                    break
+                }
+            }
+            if newTransfer { seen[key, default: []].append(details) }
+        }
         let item = RewriteInfo(
             date: date, before: before, after: after,
-            full: Int(number("full_kept") ?? 0), thumbs: Int(number("thumbs") ?? 0),
-            placeholders: Int(number("placeholders") ?? number("placeholder") ?? 0), ms: Int(number("ms") ?? 0),
-            transport: event == "ws-rewrite" || obj["transport"] as? String == "websocket"
-                ? "WebSocket" : "HTTP",
-            removed: number("removed").map { Int($0) })
+            full: Int(details.full ?? 0), thumbs: Int(details.thumbs ?? 0),
+            placeholders: Int(details.placeholders ?? 0), ms: Int(details.ms ?? 0),
+            transport: websocket ? "WebSocket" : "HTTP", removed: details.removed.map { Int($0) })
         if date >= (result.last?.date ?? .distantPast) { result.last = item }
-        guard date >= monday, seen.insert(Key(t: t, event: event, before: before, after: after)).inserted
-        else { return }
-        var tokens: (Int64, Int64)?
-        if let tb = number("tok_before"), let ta = number("tok_after") { tokens = (tb, ta) }
-        result.week.add(item, tokens)
-        if date >= day { result.today.add(item, tokens) }
+        guard date >= monday else { return }
+        let tokens = newTokens ? details.tokens : nil
+        result.week.add(newTransfer ? item : nil, tokens)
+        if date >= day { result.today.add(newTransfer ? item : nil, tokens) }
     }
 }

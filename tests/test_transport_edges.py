@@ -104,7 +104,8 @@ class TransportEdges(fixtures.TempDirTest):
         self.assertNotIn(PRIVATE, str(self.events()))
 
     def test_only_response_endpoint_is_rewritten(self):
-        for path in ("/backend-api/other", PATH + "-other", "/prefix" + PATH, "/other?q=" + PATH):
+        for path in ("/backend-api/other", PATH + "-other", "/prefix" + PATH, "/other?q=" + PATH,
+                     PATH + "//", PATH + "///?flag=1"):
             with self.subTest(path=path):
                 flow = self.flow(path)
                 self.http.request(flow)
@@ -115,6 +116,58 @@ class TransportEdges(fixtures.TempDirTest):
         self.http.request(flow)
         self.assertLess(len(flow.request.raw_content), len(RAW))
         self.assertEqual(self.frame(self.flow(endpoint, ws=True)), flow.request.raw_content)
+        self.assertEqual(self.frame(self.flow(PATH + "/?flag=1", ws=True)), flow.request.raw_content)
+
+    def test_ws_only_retains_current_message_for_target_connections(self):
+        flow = self.flow(ws=True)
+        self.cfg.min_bytes = len(RAW) + 1
+        for n in range(40):
+            for client, raw in ((True, RAW), (False, str(n).encode())):
+                self.assertEqual(self.frame(flow, raw, client), raw)
+                self.assertEqual(len(flow.websocket.messages), 1)
+                self.assertEqual(flow.websocket.messages[-1].content, raw)
+        self.assertEqual(self.events(), [])
+        # Old frames on unrelated endpoints belong to the host process.
+        other = self.flow("/other", ws=True)
+        for _ in range(2):
+            self.frame(other)
+        self.assertEqual(len(other.websocket.messages), 2)
+        self.cfg.min_bytes = 1
+        self.assertLess(len(self.frame(flow)), len(RAW))
+        self.assertEqual(self.frame(flow, b"reply", False), b"reply")
+        self.ws.websocket_end(flow)
+        self.assertEqual(self.events()[-1]["frames_rewritten"], 1)
+
+    def test_dry_run_estimates_without_clearing_apply_mode_pause(self):
+        with open(self.cfg.pause_file, "wb") as fd:
+            fd.write(b"paused")
+        for trial in (False, True, False):
+            self.cfg.dry_run = trial
+            flow = self.flow()
+            self.http.request(flow)
+            self.assertEqual(flow.request.raw_content, RAW)
+            self.assertEqual(self.frame(self.flow(ws=True)), RAW)
+        with open(self.cfg.pause_file, "rb") as fd:
+            self.assertEqual(fd.read(), b"paused")
+        self.assertEqual([e["event"] for e in self.events()], ["dry-run", "ws-dry-run"])
+
+    def test_trailers_and_original_framing_are_preserved(self):
+        for declared, present in ((True, False), (False, True), (True, True)):
+            flow = self.flow()
+            req = flow.request
+            del req.headers["content-length"]
+            req.headers["transfer-encoding"] = "chunked"
+            if declared:
+                req.headers["trailer"] = "Content-Digest"
+            if present:
+                req.trailers = http.Headers([(b"Content-Digest", b"test")])
+            original = req.headers.fields
+            self.http.request(flow)
+            self.assertEqual(req.raw_content, RAW)
+            self.assertEqual(req.headers.fields, original)
+            if present:
+                self.assertEqual(req.trailers["content-digest"], "test")
+        self.assertEqual(self.events(), [])
 
     def test_gzip_is_deterministic_across_seconds(self):
         with patch("time.time", return_value=100):
@@ -220,3 +273,21 @@ class TransportEdges(fixtures.TempDirTest):
         with patch.object(cs, "MAX_BODY_BYTES", 128 * 1024):
             with self.assertRaises(cs.BodyTooLarge):
                 cs.decode_body(encoded, "zstd")
+
+    def test_zstd_unknown_size_rejects_trailing_data_without_dropping_it(self):
+        codec = cs.zstd.ZstdCompressor(write_content_size=False)
+        first = codec.compress(RAW)
+        self.assertEqual(cs.decode_body(first, "zstd"), RAW)
+        for data in (first + codec.compress(b"\n"), first + b"junk", first[:-1],
+                     first + codec.compress(b""), first + os.urandom(3000)):
+            with self.assertRaises(Exception):
+                cs.decode_body(data, "zstd")
+            flow = self.flow()
+            flow.request.raw_content = data
+            flow.request.headers["content-encoding"] = "zstd"
+            flow.request.headers["content-length"] = str(len(data))
+            before = flow.request.headers.fields
+            self.http.request(flow)
+            self.assertEqual(flow.request.raw_content, data)
+            self.assertEqual(flow.request.headers.fields, before)
+        self.assertEqual([e["reason"] for e in self.events()], [cs.F_DECODE] * 5)

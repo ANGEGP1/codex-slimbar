@@ -2,7 +2,6 @@
 """WebSocket transport for Codex SlimBar. Never log message contents."""
 from __future__ import annotations
 
-import os
 import re
 import time
 
@@ -33,11 +32,17 @@ class CodexSlimWS:
         if cfg.mode == "off" or not cs.matches_endpoint(flow.request, cfg):
             return
         self.activity.note(cfg.activity_path)
-        msg = flow.websocket.messages[-1]
+        # mitmproxy appends every message for the entire life of the socket.
+        # Only the current one is being forwarded. Keep it intact and release
+        # completed messages, including replies and below-threshold requests.
+        messages = flow.websocket.messages
+        if len(messages) > 1:
+            del messages[:-1]
+        msg = messages[-1]
         if not msg.from_client or not msg.is_text:
             return
         data = msg.content or b""
-        if len(data) < cfg.min_bytes or os.path.exists(cfg.pause_file):
+        if len(data) < cfg.min_bytes or cs.paused(cfg):
             return
         if not re.match(rb"\s*\{", data):
             return

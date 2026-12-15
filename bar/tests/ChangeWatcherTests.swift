@@ -65,6 +65,20 @@ import Foundation
         try expectChange("recreate events file") { try row(5).write(to: events) }
         try expectChange("append to recreated file") { try append(row(6), to: events) }
         precondition(last == .events)
+        let archive = logs.appendingPathComponent("archive")
+        let historical = archive.appendingPathComponent("events.past.jsonl")
+        try expectChange("first restored archive") {
+            try fm.createDirectory(at: archive, withIntermediateDirectories: true)
+            try row(1).write(to: historical)
+        }
+        precondition(last == .all)
+        try expectQuiet("unrelated archive") {
+            try row(1).write(to: archive.appendingPathComponent("ws-frames.past.jsonl"))
+        }
+        try expectChange("replace archive") { try row(2).write(to: historical, options: .atomic) }
+        precondition(last == .all)
+        try expectChange("delete archive") { try fm.removeItem(at: historical) }
+        precondition(last == .all)
         try expectChange("create health file") { try Data(#"{"status":"OK"}"#.utf8).write(to: health) }
         precondition(last == .all)
         try expectChange("replace health file") {

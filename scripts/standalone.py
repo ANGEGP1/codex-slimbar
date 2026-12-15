@@ -41,6 +41,22 @@ def prepare_state(home):
     return root
 
 
+def check_public_ca(path):
+    """Reject a damaged public certificate before reporting desktop readiness."""
+    import ssl
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("Unexpected public certificate file type")
+    with path.open("rb") as handle:
+        pem = handle.read(65537)
+    if len(pem) > 65536 or b"PRIVATE KEY" in pem or pem.count(b"-----BEGIN CERTIFICATE-----") != 1:
+        raise ValueError("Invalid public certificate file")
+    # This temporary context has an empty store. No network or system trust changes.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=pem.decode("ascii"))
+    if context.cert_store_stats()["x509_ca"] != 1:
+        raise ValueError("Expected a CA certificate")
+
+
 def running():
     """Called after mitmproxy binds its sockets, including on addon reload."""
     from mitmproxy import ctx
@@ -51,7 +67,13 @@ def running():
     if not addresses or any(tuple(addr[:2]) != ("127.0.0.1", port) for addr in addresses):
         ctx.master.shutdown()
         raise RuntimeError("Expected a loopback-only proxy listener")
+    target = Path(os.environ["SLIM_RUNTIME"])
     if os.environ.get("CODEX_SLIM_DESKTOP") == "1":
+        try:
+            check_public_ca(target.parent / "mitmproxy" / "mitmproxy-ca-cert.pem")
+        except (OSError, ValueError):
+            ctx.master.shutdown()
+            raise RuntimeError("Invalid local public CA certificate") from None
         # The menu app holds the write end. EOF also handles a forced app exit.
         if not stat.S_ISFIFO(os.fstat(0).st_mode):
             ctx.master.shutdown()
@@ -66,7 +88,6 @@ def running():
 
         loop.add_reader(0, check_parent)
         _owner_loop = loop
-    target = Path(os.environ["SLIM_RUNTIME"])
     state = {"pid": os.getpid(), "port": port, "dry_run": os.environ["SLIM_DRY_RUN"] == "1",
              "min_bytes": int(os.environ["SLIM_MIN_BYTES"])}
     tmp = tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False)

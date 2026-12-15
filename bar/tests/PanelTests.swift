@@ -77,6 +77,10 @@ import PDFKit
         trial.dryRun = true
         trial.processID = 123
         trial.mode = "前台"
+        var pausedTrial = trial
+        pausedTrial.paused = true
+        var pausedInactive = inactive
+        pausedInactive.paused = true
         var expired = good
         expired.checkedAt = now.addingTimeInterval(-240)
         var failed = good
@@ -138,6 +142,8 @@ import PDFKit
             (stopped, "未连接", ["本地代理端口未响应。请检查代理是否正在运行。"]),
             (inactive, "未启动", ["请先启动前台代理。"]),
             (trial, "试运行", ["试运行只做估算，原始请求照常发送。"]),
+            (pausedTrial, "试运行", ["试运行只做估算，原始请求照常发送。"]),
+            (pausedInactive, "未启动", ["请先启动前台代理。"]),
             (expired, "需要检查", ["健康检查已超过 3 分钟未更新。"]),
             (failed, "需要检查", ["上次精简失败，请求已原样发送。"]),
             (broken, "需要检查", ["暂无数据", "统计日志读取不完整，暂时无法确认节省量。"]),
@@ -204,11 +210,9 @@ import PDFKit
                         if !expanded && snapshot.usage.today.count == 26 {
                             check(size.height <= (large ? 288 : 260), "compact size \(size)")
                         }
-                        check(panel.pause.title == (snapshot.paused ? "恢复" : "暂停"), "pause title")
-                        check(
-                            panel.pause.isEnabled
-                                == (snapshot.loaded && ((snapshot.connected && !snapshot.dryRun) || snapshot.paused)),
-                            "pause availability")
+                        let enabled = snapshot.loaded && snapshot.connected && !snapshot.dryRun
+                        check(panel.pause.title == (enabled && snapshot.paused ? "恢复" : "暂停"), "pause title")
+                        check(panel.pause.isEnabled == enabled, "pause availability")
                         for (_, _, words) in cases {
                             for warning in words where warning.hasSuffix("。") {
                                 check(

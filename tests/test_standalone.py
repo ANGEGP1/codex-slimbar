@@ -41,6 +41,20 @@ class StandaloneTests(unittest.TestCase):
                     app.prepare_state(self.home)
                 path.unlink()
 
+    def test_damaged_desktop_ca_never_reports_ready(self):
+        root = app.prepare_state(self.home)
+        marker = root / "runtime.json"
+        ca = root / "mitmproxy" / "mitmproxy-ca-cert.pem"
+        ca.write_bytes(b"-----BEGIN CERTIFICATE-----\ntruncated!\n-----END CERTIFICATE-----\n")
+        with (patch.dict(os.environ, SLIM_RUNTIME=str(marker), CODEX_SLIM_DESKTOP="1"),
+              patch("mitmproxy.ctx.master", create=True) as master,
+              patch("mitmproxy.ctx.options", SimpleNamespace(listen_port=8081), create=True)):
+            master.addons.get.return_value.listen_addrs.return_value = [("127.0.0.1", 8081)]
+            with self.assertRaisesRegex(RuntimeError, "Invalid local public CA"):
+                app.running()
+            master.shutdown.assert_called_once()
+            self.assertFalse(marker.exists())
+
     def test_unsafe_directory_is_refused(self):
         root = app.prepare_state(self.home)
         (root / "logs").chmod(0o755)

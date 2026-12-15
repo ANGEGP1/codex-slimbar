@@ -204,3 +204,65 @@ class Aging(unittest.TestCase):
         self.assertIsNone(cs.make_thumb(png, self.cfg)[0])
         rows = [user(picture(png))] + followups(4)
         self.check(rows, rows, full=1, thumbs=0, removed=0)
+
+    def aged_webp(self, png, *, may_keep=False):
+        body = packed([user(picture(png))] + followups(4))
+        out, stats = cs.rewrite_body(body, self.cfg)
+        self.assertNotIn("fallback", stats)
+        self.assertEqual(stats["img_errors"], 0)
+        if may_keep and out == body:
+            self.assertEqual(stats["full_kept"], 1)
+            return None
+        self.assertEqual(stats["thumbs"], 1)
+        self.assertLess(len(out), len(body))
+        item = json.loads(out)["input"][0]["content"][0]
+        result = decode_url(item["image_url"].encode())
+        self.assertEqual(result.format, "WEBP")
+        return result
+
+    def test_16_bit_png_gradient_retains_midtones(self):
+        # Direct conversion from I;16 to RGB clips almost the entire ramp to white.
+        row = b"".join(round(65535 * x / 1535).to_bytes(2, "little") for x in range(1536))
+        source = Image.frombytes("I;16", (1536, 576), row * 576)
+        thumb = self.aged_webp(to_png(source))
+        self.assertEqual(thumb.size, (768, 288))
+        for x in (32, 192, 384, 576, 736):
+            self.assertAlmostEqual(thumb.getpixel((x, 144))[0], 255 * x / 767, delta=6)
+
+    def test_16_bit_png_transparent_value_does_not_become_opaque(self):
+        # These adjacent sample values share the same high byte. A tRNS key
+        # has to be compared before quantization, or the source kept intact.
+        row = b"\x00\x80" * 768 + b"\x01\x80" * 768
+        source = Image.frombytes("I;16", (1536, 576), row * 576)
+        buf = io.BytesIO()
+        source.save(buf, "PNG", transparency=32768)
+        thumb = self.aged_webp(buf.getvalue(), may_keep=True)
+        if thumb is not None:
+            self.assertEqual(thumb.mode, "RGBA")
+            self.assertEqual(thumb.getpixel((192, 144))[3], 0)
+            self.assertEqual(thumb.getpixel((576, 144))[3], 255)
+            self.assertAlmostEqual(thumb.getpixel((576, 144))[0], 128, delta=6)
+
+    def test_long_screenshot_fits_webp_without_distortion(self):
+        import random
+        # A narrow full-page screenshot fits the width limit already, but its
+        # height alone would exceed the codec's maximum dimension.
+        w, h = 128, 18000
+        subtle = bytes(80 + i % 8 for i in range(256))
+        pixels = random.Random(11).randbytes(w * h).translate(subtle)
+        thumb = self.aged_webp(to_png(Image.frombytes("L", (w, h), pixels)))
+        self.assertLessEqual(thumb.height, 16383)
+        self.assertLessEqual(thumb.width, min(768, w))
+        self.assertAlmostEqual(thumb.width, thumb.height * w / h, delta=1)
+
+    def test_palette_and_bilevel_fine_lines_are_antialiased(self):
+        # At 2:1 reduction a one-pixel black/white pattern should average to
+        # gray. Pillow silently forces nearest-neighbor for P and 1 images.
+        stripes = Image.frombytes("P", (1536, 900), bytes([0, 1]) * 768 * 900)
+        stripes.putpalette([0, 0, 0, 255, 255, 255])
+        for source in (stripes, stripes.convert("1", dither=Image.Dither.NONE)):
+            with self.subTest(mode=source.mode):
+                thumb = self.aged_webp(to_png(source))
+                self.assertEqual(thumb.size, (768, 450))
+                for x in (64, 384, 700):
+                    self.assertAlmostEqual(thumb.getpixel((x, 225))[0], 128, delta=8)

@@ -205,10 +205,29 @@ def decode_body(raw: bytes, enc: str) -> bytes:
         # max_output_size alone does not limit frames with a known size.
         if zstd is None:
             raise ValueError("zstd unavailable")
-        if zstd.frame_content_size(raw) > limit or zstd.get_frame_parameters(raw).window_size > limit:
+        size = zstd.frame_content_size(raw)
+        if size > limit or zstd.get_frame_parameters(raw).window_size > limit:
             raise BodyTooLarge("oversized zstd frame")
-        decoded = zstd.ZstdDecompressor(max_window_size=limit).decompress(
-            raw, max_output_size=limit, allow_extra_data=False)
+        decoder = zstd.ZstdDecompressor(max_window_size=limit)
+        if size >= 0:
+            decoded = decoder.decompress(raw, max_output_size=limit, allow_extra_data=False)
+        else:
+            # For unknown-size frames the one-shot decoder can silently ignore
+            # a suffix even with allow_extra_data=False. Check exact consumption.
+            # Feed small chunks so a highly compressed frame can't allocate its
+            # entire output before the size guard runs.
+            stream = decoder.decompressobj()
+            dest = io.BytesIO()
+            for pos in range(0, len(raw), 512):
+                if stream.eof:
+                    raise ValueError("trailing zstd data")
+                chunk = stream.decompress(raw[pos:pos+512])
+                if dest.tell() + len(chunk) > limit:
+                    raise BodyTooLarge("oversized zstd stream")
+                dest.write(chunk)
+            if not stream.eof or stream.unused_data:
+                raise ValueError("incomplete or concatenated zstd stream")
+            decoded = dest.getvalue()
     elif enc in ("gzip", "x-gzip", "deflate"):
         import zlib
         codec = zlib.decompressobj(15 if enc == "deflate" else 31)
@@ -452,6 +471,15 @@ def make_thumb(img_bytes: bytes, cfg: Cfg) -> tuple[bytes, tuple]:
         im = ImageOps.exif_transpose(im)
         w, h = im.size
     alpha = recent and ("A" in im.getbands() or "transparency" in im.info)
+    if recent and (im.mode.startswith("I;16") or im.mode == "I"):
+        if alpha:
+            # Quantization can make transparent and visible samples identical.
+            return None, (w, h)
+        # Converting 16-bit grayscale directly to RGB clips values above 255.
+        im = im.point(lambda v: v * (1 / 257) + 0.5).convert("L")
+    elif recent and not alpha and im.mode in ("1", "P"):
+        # Pillow otherwise forces nearest-neighbor and can erase thin lines.
+        im = im.convert("L" if im.mode == "1" else "RGB")
     if alpha:
         # Keep hidden pixels hidden. WebP supports alpha, JPEG needs a matte.
         im = im.convert("RGBA")
@@ -459,8 +487,13 @@ def make_thumb(img_bytes: bytes, cfg: Cfg) -> tuple[bytes, tuple]:
             canvas = Image.new("RGB", im.size, "white")
             canvas.paste(im, mask=im.getchannel("A"))
             im = canvas
-    if w > tw:
-        th = max(1, round(h * tw / w))
+    tw = min(tw, w)
+    th = max(1, round(h * tw / w))
+    if recent and fmt == "webp" and th > 16_383:
+        # A scrolling capture can exceed WebP's dimension limit even if narrow.
+        th = 16_383
+        tw = max(1, round(w * th / h))
+    if (tw, th) != (w, h):
         if fast_resize:
             f = w // tw
             # box pre-reduce must never collapse a dimension (4000x1 would give
@@ -1177,8 +1210,15 @@ def matches_endpoint(request, cfg):
     if path.rstrip("/") == "/backend-api":
         path = "/backend-api/codex/responses"
     host = request.host.lower()
+    path = path.rstrip("/")
     return (host in cfg.hosts and getattr(request, "pretty_host", host).lower() == host
-            and request.path.partition("?")[0].rstrip("/") == path.rstrip("/"))
+            and request.path.partition("?")[0] in (path, path + "/"))
+
+
+def paused(cfg):
+    # A trial always forwards the original. Never consume or clear the
+    # user's pause setting for a subsequent apply-mode launch.
+    return not cfg.dry_run and os.path.exists(cfg.pause_file)
 
 
 class Activity:
@@ -1290,7 +1330,7 @@ class CodexSlim:
     def request(self, flow):
         cfg = self.cfg
         try:
-            if cfg.mode == "off" or os.path.exists(cfg.pause_file):
+            if cfg.mode == "off" or paused(cfg):
                 return
             self._handle(flow)
         except Exception as e:  # last resort: the body is untouched at this point
@@ -1303,6 +1343,10 @@ class CodexSlim:
         self.activity.note(cfg.activity_path)
         raw = flow.request.raw_content or b""
         if len(raw) < cfg.min_bytes:
+            return
+        if "trailer" in flow.request.headers or getattr(flow.request, "trailers", None):
+            # A trailer can describe the original body (e.g. Content-Digest).
+            # Keep it and the original chunked framing together.
             return
 
         # One budget covers decode + rewrite + re-encode for this request. It is
@@ -1405,7 +1449,7 @@ class CodexSlim:
         try:
             if flow.response.status_code < 400 or not self._match(flow):
                 return
-            if self.cfg.mode == "off" or os.path.exists(self.cfg.pause_file):
+            if self.cfg.mode == "off" or paused(self.cfg):
                 return
             self._log({"t": time.time(), "event": "backend-error",
                        "status": flow.response.status_code})

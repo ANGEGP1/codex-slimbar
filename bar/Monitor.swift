@@ -47,8 +47,9 @@ struct Snapshot {
     var standalone = false
     var processID: pid_t?
     var dryRun = false
+    var retryConnectionAt: Date?
 
-    var canTogglePause: Bool { loaded && (paused || (connected && !dryRun)) }
+    var canTogglePause: Bool { loaded && connected && !dryRun && (!standalone || processID != nil) }
 
     var fresh: Bool {
         guard let date = checkedAt else { return false }
@@ -58,8 +59,8 @@ struct Snapshot {
     // A stopped health checker emits no file notifications. Schedule only
     // the next transition, with a one-second margin for inclusive cutoffs.
     var nextStatusCheck: Date? {
-        var deadline: Date?
-        if fresh, let checkedAt { deadline = checkedAt.addingTimeInterval(181) }
+        var deadline = retryConnectionAt
+        if fresh, let checkedAt { deadline = min(deadline ?? .distantFuture, checkedAt.addingTimeInterval(181)) }
         if let failure = usage.lastFailure, failure > (usage.last?.date ?? .distantPast),
             (0...300).contains(now.timeIntervalSince(failure)) {
             deadline = min(deadline ?? .distantFuture, failure.addingTimeInterval(301))
@@ -70,8 +71,8 @@ struct Snapshot {
         if !loaded { return nil }
         if standalone && processID == nil { return "请先启动前台代理。" }
         if !connected { return "本地代理端口未响应。请检查代理是否正在运行。" }
-        if paused { return automatic ? "健康检查已暂停精简，恢复正常后将自动开启。" : "代理仍在转发请求，图片保持原样。" }
         if dryRun { return "试运行只做估算，原始请求照常发送。" }
+        if paused { return automatic ? "健康检查已暂停精简，恢复正常后将自动开启。" : "代理仍在转发请求，图片保持原样。" }
         if !standalone {
             guard let h = health, fresh else {
                 return checkedAt == nil ? "暂时读不到健康检查结果。" : "健康检查已超过 3 分钟未更新。"
@@ -95,8 +96,8 @@ struct Snapshot {
         if !loaded { return .loading }
         if standalone && processID == nil { return .inactive }
         if !connected { return .stopped }
-        if paused { return .paused }
         if dryRun { return .dryRun }
+        if paused { return .paused }
         if issue != nil { return .warning }
         if usage.today.count > 0 { return .ready }
         return .idle
@@ -267,6 +268,7 @@ final class Monitor {
     private let launchAgent: URL
     private var earlier: Health?
     private let standalone: Bool
+    private var retry: (pid: pid_t, date: Date)?
     init(_ directory: URL, launchAgent: URL? = nil, standalone: Bool = false) {
         self.standalone = standalone
         self.directory = directory
@@ -276,8 +278,8 @@ final class Monitor {
     }
 
     func read(now: Date = Date(), updating previous: Snapshot? = nil, probe: () -> Bool = proxyListening) -> Snapshot {
-        // A log append (including a skip) shouldn't cause a loopback connection.
-        if var snapshot = previous, snapshot.loaded {
+        // Reuse a healthy connection on log appends, but never cache a failed probe.
+        if var snapshot = previous, snapshot.loaded, snapshot.connected {
             snapshot.now = now
             snapshot.usage = stats.load(now: now, eventsOnly: true)
             return snapshot
@@ -305,6 +307,16 @@ final class Monitor {
                 snapshot.dryRun = runtime.dry_run
                 snapshot.threshold = runtime.min_bytes
                 snapshot.connected = probe()
+                // The marker can arrive just before the first successful probe.
+                // Keep a single deadline per outage even across intervening reads.
+                if snapshot.connected {
+                    retry = nil
+                } else {
+                    if retry?.pid != runtime.pid { retry = (runtime.pid, now.addingTimeInterval(1)) }
+                    if let retry, retry.date > now { snapshot.retryConnectionAt = retry.date }
+                }
+            } else {
+                retry = nil
             }
             snapshot.usage = stats.load(now: now)
             snapshot.loaded = true

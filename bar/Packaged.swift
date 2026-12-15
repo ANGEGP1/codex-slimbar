@@ -191,7 +191,7 @@ final class PackagedSession {
             offered = true
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.stopping, self.child?.isRunning == true else { return }
-                let title = value.paused ? "代理已就绪，精简已暂停" : (self.trial ? "试运行已就绪" : "精简已开启")
+                let title = self.trial ? "试运行已就绪" : (value.paused ? "代理已就绪，精简已暂停" : "精简已开启")
                 let answer = self.ask(title, "请先退出已打开的 Codex，再从这里启动。稍后也可点菜单栏图标，选择「更多」中的「启动 Codex」。",
                                       ["启动 Codex", "稍后"])
                 if answer == 0 { self.openCodex() }

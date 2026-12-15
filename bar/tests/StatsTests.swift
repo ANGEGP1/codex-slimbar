@@ -109,6 +109,31 @@ import Foundation
         try Data(newRows.utf8).write(to: log)
         let regrown = reader.load(now: start.addingTimeInterval(100), eventsOnly: true)
         precondition(regrown == StatsReader(directory: scratch).load(now: start.addingTimeInterval(100)))
+        // Legacy and current copies of the same transfer share one count. A
+        // richer copy can fill in token coverage without adding its bytes again.
+        let sparse = line(25, "rewrite",
+            #","transport":"websocket","bytes_before":1000,"bytes_after":257,"full_kept":2,"placeholder":0"#)
+        let rich = line(25, "ws-rewrite",
+            transfer + #","full_kept":2,"ms":50,"tok_before":2000,"tok_after":200,"placeholders":0,"removed":9"#)
+        let reordered = line(25, "ws-rewrite",
+            #","removed":9,"tok_after":200,"ms":50,"full_kept":2,"tok_before":2000"# + transfer)
+        try append(sparse)
+        let partialStats = load()
+        try append(rich + reordered + sparse)
+        let merged = load()
+        precondition(merged.today.count == regrown.today.count + 1 && merged.today.before == partialStats.today.before)
+        precondition(merged.today.tokenCount == regrown.today.tokenCount + 1)
+        precondition(merged.week.tokBefore == regrown.week.tokBefore + 2000 && merged.last?.removed == 9)
+        // Same time, transport and lengths, but different image and token totals.
+        let second = line(25, "ws-rewrite",
+            transfer + #","full_kept":5,"ms":50,"tok_before":5000,"tok_after":200,"removed":9"#)
+        try append(second + second)
+        let distinct = reader.load(now: start.addingTimeInterval(100), eventsOnly: true)
+        precondition(distinct.today.count == regrown.today.count + 2 && distinct.last?.full == 5)
+        precondition(distinct.today.before == regrown.today.before + 2000 && distinct.today.after == regrown.today.after + 514)
+        precondition(distinct.today.tokBefore == regrown.today.tokBefore + 7000)
+        try fm.copyItem(at: log, to: archive.appendingPathComponent("events.later.jsonl"))
+        precondition(load() == distinct)
         print(
             "OK · exact transfer bytes, token coverage, failures, skips, old formats, incomplete lines, rotation, duplicates, truncation, local day and Monday"
         )

@@ -20,11 +20,13 @@ final class ChangeWatcher {
         }
     }
     private let directory: URL
+    private let archive: URL
     private let files: [String: Change]
     private let directories: [String]
     private let onChange: (Change) -> Void
     private var sources = [String: DispatchSourceFileSystemObject]()
     private var stamps = [String: Stamp]()
+    private var archivedEvents = [String: Stamp]()
     private var pending: DispatchWorkItem?
     private var running = false
     private var process: DispatchSourceProcess?
@@ -32,6 +34,7 @@ final class ChangeWatcher {
 
     init(directory: URL, standalone: Bool = false, onChange: @escaping (Change) -> Void) {
         self.directory = directory
+        archive = directory.appendingPathComponent("logs/archive")
         self.onChange = onChange
         let state = standalone ? ["runtime.json"] : ["state/health.json", "state/proxy.mode", "state/pause.by"]
         var watched: [String: Change] = [directory.appendingPathComponent("logs/events.jsonl").path: .events]
@@ -39,7 +42,7 @@ final class ChangeWatcher {
             watched[directory.appendingPathComponent(file).path] = .all
         }
         files = watched
-        directories = (standalone ? ["", "logs"] : ["", "logs", "state"]).map {
+        directories = (standalone ? ["", "logs", "logs/archive"] : ["", "logs", "logs/archive", "state"]).map {
             directory.appendingPathComponent($0).path
         }
     }
@@ -121,6 +124,18 @@ final class ChangeWatcher {
             if let kind = files[path], previous != current, change != .all {
                 change = kind
             }
+            // Restored and rotated archives can appear without a write to the
+            // live log. Only inspect the archive list on directory changes.
+            if path == archive.path, previous != current {
+                var entries = [String: Stamp]()
+                if let names = try? FileManager.default.contentsOfDirectory(atPath: path) {
+                    for name in names where name.hasPrefix("events.") && name.hasSuffix(".jsonl") {
+                        entries[name] = Stamp(archive.appendingPathComponent(name).path)
+                    }
+                }
+                if entries != archivedEvents { change = .all }
+                archivedEvents = entries
+            }
             stamps[path] = current
         }
         if notify, let change { onChange(change) }
@@ -136,6 +151,7 @@ final class ChangeWatcher {
         for source in sources.values { source.cancel() }
         sources.removeAll()
         stamps.removeAll()
+        archivedEvents.removeAll()
     }
 
     deinit { stop() }

@@ -270,11 +270,14 @@ final class SlimPanel: NSView {
         detail.frame = NSRect(x: margin - 4, y: y, width: 90, height: 32)
         detail.font = .systemFont(ofSize: sub)
         more.frame = NSRect(x: width - margin - 26, y: y, width: 30, height: 32)
-        pause.title = s.paused ? "恢复" : "暂停"
+        let resume = s.paused && s.canTogglePause
+        pause.title = resume ? "恢复" : "暂停"
         pause.image = NSImage(
-            systemSymbolName: s.paused ? "play.fill" : "pause.fill", accessibilityDescription: nil)
+            systemSymbolName: resume ? "play.fill" : "pause.fill", accessibilityDescription: nil)
         pause.isEnabled = s.canTogglePause
-        pause.toolTip = s.paused ? "恢复精简" : (s.dryRun ? "试运行不改写请求" : "暂停精简，继续转发原始请求")
+        pause.toolTip = s.canTogglePause
+            ? (resume ? "恢复精简" : "暂停精简，继续转发原始请求")
+            : (s.dryRun ? "试运行不改写请求" : "代理未连接，暂时无法更改精简状态")
         pause.setAccessibilityLabel(pause.toolTip)
         pause.font = .systemFont(ofSize: sub)
         pause.frame = NSRect(
