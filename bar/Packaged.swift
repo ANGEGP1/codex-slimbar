@@ -11,12 +11,9 @@ enum DesktopRoute {
     static let keys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
                        "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS"]
 
-    static func conflict(home: URL, environment env: [String: String], system: [String: Any]) -> String? {
-        let settings = [system] + Array((system["__SCOPED__"] as? [String: [String: Any]] ?? [:]).values)
-        let enabled = ["HTTPEnable", "HTTPSEnable", "SOCKSEnable", "ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable"]
-        if settings.contains(where: { group in enabled.contains { (group[$0] as? NSNumber)?.boolValue == true } }) {
-            return "检测到系统代理或自动代理（PAC）。Codex SlimBar 会直接联网，无法沿用现有代理。请保持原设置，正常打开 Codex。"
-        }
+    static func conflict(home: URL, environment env: [String: String]) -> String? {
+        // System proxy choice is resolved per destination by the bundled
+        // CFNetwork helper. Explicit process overrides remain out of scope.
         if env.contains(where: { key, value in
             keys.contains(key.uppercased()) && !value.isEmpty
                 && !(key.uppercased() == "NO_PROXY" && value == exclusions)
@@ -121,12 +118,8 @@ final class PackagedSession {
     }
 
     private func noConflict() -> Bool {
-        guard let system = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else {
-            ask("未能检查系统代理", "为避免绕过现有网络配置，暂不启动。")
-            return false
-        }
         if let reason = DesktopRoute.conflict(home: FileManager.default.homeDirectoryForCurrentUser,
-                                              environment: ProcessInfo.processInfo.environment, system: system) {
+                                              environment: ProcessInfo.processInfo.environment) {
             ask("已有网络配置", reason)
             return false
         }
@@ -147,7 +140,9 @@ final class PackagedSession {
 
         两种模式都会在本机解密目标站点的 HTTPS 请求，代理可见对话和登录凭据。不会安装系统证书。
 
-        请先正常退出已打开的 Codex。仅从这里启动的 Codex 使用代理，子进程可能继承这些设置。
+        可保持速云等系统代理开启。新连接按 macOS 设置选路，代理不可用时不会自动改走直连。
+
+        请先退出 Codex。仅从这里启动的 Codex 及继承设置的子进程会接入。
         """, ["试运行", "开启精简", "退出"])
         guard choice == 0 || choice == 1, noConflict() else { return false }
         trial = choice == 0
@@ -192,7 +187,7 @@ final class PackagedSession {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.stopping, self.child?.isRunning == true else { return }
                 let title = self.trial ? "试运行已就绪" : (value.paused ? "代理已就绪，精简已暂停" : "精简已开启")
-                let answer = self.ask(title, "请先退出已打开的 Codex，再从这里启动。稍后也可点菜单栏图标，选择「更多」中的「启动 Codex」。",
+                let answer = self.ask(title, "ChatGPT 连接方式为\(value.mode)。\n请先退出已打开的 Codex，再从这里启动。也可稍后选择菜单栏的「更多」→「启动 Codex」。",
                                       ["启动 Codex", "稍后"])
                 if answer == 0 { self.openCodex() }
             }
@@ -244,9 +239,12 @@ final class PackagedSession {
     }
 
     private func childExited() {
+        let code = child?.terminationStatus
         child = nil
         if stopping { NSApp.reply(toApplicationShouldTerminate: true); return }
-        if launching || codex?.isTerminated == false {
+        if let code, let reason = Snapshot.routeProblem(Int(code)) {
+            ask("暂时无法沿用当前网络", reason + "\n可保持原设置并直接打开 Codex。")
+        } else if launching || codex?.isTerminated == false {
             ask("本地代理已停止", "Codex 可能无法连接。请保存工作，按 ⌘Q 退出 Codex，再从「应用程序」正常打开以恢复原连接。")
         } else {
             ask("本地代理意外退出", "请检查 8081 端口是否被占用，以及 ~/.local/state/codex-slim 目录的访问权限，然后重新打开 Codex SlimBar。")

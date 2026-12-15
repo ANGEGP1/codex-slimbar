@@ -21,8 +21,10 @@ def audit(bundle):
     assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Codex SlimBar"
     assert info["LSMinimumSystemVersion"] == "13.0"
     subprocess.run(["codesign", "--verify", "--strict", "--deep", bundle], check=True)
-    binary = bundle / "Contents/MacOS/CodexSlim"
-    assert subprocess.check_output(["xcrun", "lipo", "-archs", binary]).strip() == b"arm64"
+    for name in ("CodexSlim", "system-route"):
+        binary = bundle / "Contents/MacOS" / name
+        assert subprocess.check_output(["xcrun", "lipo", "-archs", binary]).strip() == b"arm64"
+        subprocess.run(["codesign", "--verify", "--strict", binary], check=True)
     native = 0
     home = os.fsencode(Path.home()) + b"/"
     # Some upstream wheels include the generic GitHub hosted runner's home.
@@ -58,8 +60,12 @@ def lifecycle(resources, python, home, apply):
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
-    # Test the same launcher with only its port changed, preserving other running installations.
+    # Substitute a test resolver so building never accesses a user's real proxies or PAC.
+    helper = home / "fixture-route"
+    helper.write_text("#!/bin/sh\nread -r origin\nprintf '%s\\n' '{\"type\":\"direct\"}'\n")
+    helper.chmod(0o700)
     code = ('import runpy; start=runpy.run_path("scripts/standalone.py")["main"]; '
+            f'start.__globals__["ROUTE_HELPER"]={str(helper)!r}; '
             f'start.__globals__["PORT"]={port}; start()')
     env = dict(HOME=str(home), TMPDIR=str(home), PATH="/usr/bin:/bin", CODEX_SLIM_DESKTOP="1")
     flag = "--apply" if apply else "--dry-run"
@@ -73,7 +79,7 @@ def lifecycle(resources, python, home, apply):
             time.sleep(0.1)
         assert proc.poll() is None and marker.is_file(), "Proxy did not start"
         state = json.loads(marker.read_bytes())
-        assert state == dict(pid=proc.pid, port=port, dry_run=not apply, min_bytes=5000000)
+        assert state == dict(pid=proc.pid, port=port, dry_run=not apply, min_bytes=5000000, route="direct")
         ca = (root / "mitmproxy/mitmproxy-ca-cert.pem").read_bytes()
         assert ca.startswith(b"-----BEGIN CERTIFICATE-----") and b"PRIVATE KEY" not in ca
         assert not (home / ".mitmproxy").exists() and not (home / ".codex").exists()
@@ -103,6 +109,8 @@ def verify(bundle):
         for apply in (False, True):
             lifecycle(resources, python, home, apply)
         subprocess.run([python, "-IB", SOURCE / "scripts/loopback.py", resources], check=True, cwd=home,
+                       env=dict(HOME=tmp, TMPDIR=tmp, PATH="/usr/bin:/bin"))
+        subprocess.run([python, "-IB", SOURCE / "scripts/route_probe.py", resources], check=True, cwd=home,
                        env=dict(HOME=tmp, TMPDIR=tmp, PATH="/usr/bin:/bin"))
     subprocess.run(["codesign", "--verify", "--strict", "--deep", bundle], check=True)
 

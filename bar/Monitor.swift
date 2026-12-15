@@ -48,6 +48,19 @@ struct Snapshot {
     var processID: pid_t?
     var dryRun = false
     var retryConnectionAt: Date?
+    var routeError: Int?
+
+    static func routeProblem(_ code: Int) -> String? {
+        switch code {
+        case 70: return "无法确认系统代理路径。请检查当前网络接口的代理类型、地址和端口。"
+        case 71: return "自动代理规则（PAC）无法解析或超时。请确认自动代理服务已启动，再重新打开 SlimBar。"
+        case 72: return "上游代理需要认证或协议不匹配。当前支持免认证的 HTTP CONNECT 和 SOCKS5。"
+        case 73: return "上游代理指回了 SlimBar 的 8081 端口。请勿把 SlimBar 设为系统代理。"
+        case 74: return "系统指定的代理无响应或拒绝连接。请确认速云等代理已启动，端口可用。"
+        case 75: return "系统选择的直连路径未能连接。请确认网络和系统代理设置。"
+        default: return nil
+        }
+    }
 
     var canTogglePause: Bool { loaded && connected && !dryRun && (!standalone || processID != nil) }
 
@@ -71,6 +84,7 @@ struct Snapshot {
         if !loaded { return nil }
         if standalone && processID == nil { return "请先启动前台代理。" }
         if !connected { return "本地代理端口未响应。请检查代理是否正在运行。" }
+        if let routeError, let reason = Self.routeProblem(routeError) { return reason }
         if dryRun { return "试运行只做估算，原始请求照常发送。" }
         if paused { return automatic ? "健康检查已暂停精简，恢复正常后将自动开启。" : "代理仍在转发请求，图片保持原样。" }
         if !standalone {
@@ -96,6 +110,7 @@ struct Snapshot {
         if !loaded { return .loading }
         if standalone && processID == nil { return .inactive }
         if !connected { return .stopped }
+        if routeError != nil { return .warning }
         if dryRun { return .dryRun }
         if paused { return .paused }
         if issue != nil { return .warning }
@@ -251,6 +266,8 @@ final class Monitor {
         let port: Int
         let dry_run: Bool
         let min_bytes: Int64
+        let route: String?
+        let route_error: Int?
 
         // A crashed launcher may leave a marker on disk. Ignore zombies and
         // processes started after that marker, even if the PID was reused.
@@ -305,6 +322,15 @@ final class Monitor {
                runtime.isRunning(at: modified) {
                 snapshot.processID = runtime.pid
                 snapshot.dryRun = runtime.dry_run
+                switch runtime.route {
+                case "http": snapshot.mode = "系统 HTTP 代理"
+                case "socks": snapshot.mode = "系统 SOCKS5 代理"
+                case "direct": snapshot.mode = "系统直连"
+                default: break
+                }
+                if let code = runtime.route_error, Snapshot.routeProblem(code) != nil {
+                    snapshot.routeError = code
+                }
                 snapshot.threshold = runtime.min_bytes
                 snapshot.connected = probe()
                 // The marker can arrive just before the first successful probe.

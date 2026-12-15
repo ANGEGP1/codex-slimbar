@@ -18,8 +18,8 @@ import Foundation
         func write(_ value: String, _ name: String) throws {
             try Data(value.utf8).write(to: root.appendingPathComponent(name), options: .atomic)
         }
-        func conflict(_ env: [String: String] = [:], _ system: [String: Any] = [:]) -> String? {
-            DesktopRoute.conflict(home: root, environment: env, system: system)
+        func conflict(_ env: [String: String] = [:]) -> String? {
+            DesktopRoute.conflict(home: root, environment: env)
         }
         precondition(conflict() == nil)
         for key in ["http_proxy", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "CODEX_CA_CERTIFICATE", "SSL_CERT_FILE"] {
@@ -27,9 +27,8 @@ import Foundation
             precondition(issue != nil && issue?.contains("example.invalid") == false)
         }
         precondition(conflict(["NO_PROXY": DesktopRoute.exclusions]) == nil)
-        precondition(conflict([:], ["HTTPEnable": 0]) == nil)
-        precondition(conflict([:], ["ProxyAutoConfigEnable": 1]) != nil)
-        precondition(conflict([:], ["__SCOPED__": ["en0": ["SOCKSEnable": 1]]]) != nil)
+        for code in 70...74 { precondition(Snapshot.routeProblem(code) != nil) }
+        precondition(Snapshot.routeProblem(0) == nil)
         for value in ["", "# HTTPS_PROXY=http://proxy\nNAME=TEST", "SOME_OTHER_PROXY=off"] {
             try write(value, ".codex/.env")
             precondition(conflict() == nil)
@@ -85,6 +84,6 @@ import Foundation
             process.waitUntilExit()
             precondition(process.terminationStatus == 0)
         }
-        print("Packaged tests passed for exclusive launch, inherited settings, .env, PAC, proxy identity, CA, launch flags and stdin EOF.")
+        print("Packaged tests passed for exclusive launch, inherited settings, .env, route diagnostics, proxy identity, CA, launch flags and stdin EOF.")
     }
 }

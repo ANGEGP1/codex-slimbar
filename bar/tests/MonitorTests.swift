@@ -26,6 +26,13 @@ import Foundation
         func runtime(_ dry: Bool, _ port: Int = 8081) throws {
             try write(#"{"pid":\#(pid),"port":\#(port),"dry_run":\#(dry),"min_bytes":5000000}"#, "runtime.json")
         }
+        try write(#"{"pid":\#(pid),"port":8081,"dry_run":false,"min_bytes":5000000,"route":"socks","route_error":74}"#, "runtime.json")
+        let unreachable = local.read(probe: { true })
+        precondition(unreachable.mode == "系统 SOCKS5 代理" && unreachable.condition == .warning)
+        precondition(unreachable.issue?.contains("无响应") == true)
+        try write(#"{"pid":\#(pid),"port":8081,"dry_run":false,"min_bytes":5000000,"route":"http"}"#, "runtime.json")
+        let usingHTTP = local.read(probe: { true })
+        precondition(usingHTTP.mode == "系统 HTTP 代理" && usingHTTP.routeError == nil)
         try runtime(true)
         let trial = local.read(probe: { true })
         precondition(trial.processID == pid && trial.condition == .dryRun && trial.barText == "试运行")

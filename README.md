@@ -20,14 +20,24 @@ A local HTTP and WebSocket proxy for Codex on Apple Silicon. The DMG includes th
 
 支持 **Apple Silicon（M 系列）Mac、macOS 13 或更高版本**。请先安装 Codex 桌面版。DMG 已内置运行环境，无需终端、Homebrew、Python 或 Xcode。
 
-1. 从 [本项目 Releases](https://github.com/ANGEGP1/codex-slimbar/releases/latest) 下载 DMG 和同名的 `.sha256` 文件。2.6.1 版安装包为 `Codex-SlimBar-2.6.1-arm64.dmg`。核对 SHA-256 后打开映像，把 **Codex SlimBar.app** 拖到“应用程序”，再推出映像。已有安装时请勿覆盖。
-2. **由你决定是否接入。** 试运行和开启精简都会在本机解密目标站点的 HTTPS 流量，代理能看到认证信息和对话内容。子进程可能继承代理设置。请先读 [隐私与安全说明](SECURITY.md)。目前仅支持直接联网，已有代理、PAC 或自定义证书配置时请保留原设置，暂不接入。
-3. 决定使用后，保存工作并按 **⌘Q** 完全退出 Codex，再退出旧版应用或前台代理。打开 Codex SlimBar。当前版本采用临时签名，未经 Apple 公证。若系统提示无法验证开发者，请核对来源并参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)，请勿关闭安全保护。
+**正在用速云等系统代理？** 保持原有设置和代理运行。2.7.0 安装包会沿用 macOS 的网络设置。SlimBar 需要本机 8081 端口，若已被其他程序占用，请先确认用途。已使用本机管理版的 Mac 请勿另装 DMG。
+
+1. 从 [本项目 Releases](https://github.com/ANGEGP1/codex-slimbar/releases/latest) 下载 `Codex-SlimBar-2.7.0-arm64.dmg` 和同名的 `.sha256` 文件。核对 SHA-256 后打开映像，把 **Codex SlimBar.app** 拖到“应用程序”，再推出映像。已有安装时请勿自动覆盖。
+2. **由你决定是否接入。** 试运行和开启精简都会在本机解密目标站点的 HTTPS 流量，代理能看到认证信息和对话内容。子进程可能继承代理设置。请先读 [隐私与安全说明](SECURITY.md)。
+3. 决定使用后，保存工作并按 **⌘Q** 完全退出 Codex，再退出旧版 SlimBar 或源码版前台代理。打开新版 Codex SlimBar。当前版本采用临时签名，未经 Apple 公证。若系统提示无法验证开发者，请核对来源并参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)，请勿关闭安全保护。
 4. 建议先选 **试运行**，请求会原样发送。要实际减少上传，请选 **开启精简**。等代理就绪后点 **启动 Codex**。之后每次需要精简时都从这里启动 Codex。
 
 菜单栏显示 **待命** 表示代理就绪，尚无有效节省记录。**试运行** 只估算，始终转发原包，不计入节省量，也不改变正式模式的暂停设置。请求较小、历史图片不足、客户端未重发图片或路径不匹配时也可能没有节省。代理就绪只能确认本地监听正常，不能证明当前 Codex 已接入。
 
 **退出和卸载**　先退出 Codex，再从菜单栏退出 Codex SlimBar。直接打开 Codex 可恢复原连接。卸载时将 Codex SlimBar.app 移到废纸篓。证书、统计和暂停状态留在 `~/.local/state/codex-slim/`，确认新旧应用和源码版都不再使用后方可自行清理。不要公开该目录。
+
+### 系统代理与网络切换
+
+**仅限 DMG 版。** 每次新建出站 TCP 连接时，SlimBar 按 macOS 设置选择路径。支持 HTTP 和安全 Web 代理（需支持 CONNECT）、无认证 SOCKS5、可解析的自动代理脚本（PAC）及系统直连。PAC 按协议、主机和端口判断，路径固定为 `/`。只有系统明确指定直连（DIRECT）时才按系统路由连接，已启用的 TUN 仍可接管流量。
+
+选路失败或上游不可达时不会改为直连。若无法确定网络接口的代理设置、自动发现（WPAD）未解析、代理要求认证，或环境变量、Codex 的 `.env` 中已有冲突的代理或自定义证书设置，请保留原配置，暂不接入。切换网络后已有长连接不会自动改道，建议先退出 Codex，再重启 SlimBar 并从中启动 Codex。
+
+SlimBar 不会开关 VPN、改写系统代理或安装系统级证书信任。只有从这里启动的 Codex 和继承其设置的子进程会自动接入。按应用分流的 VPN 可能给 SlimBar 和 Codex 分配不同的出站路径。**SlimBar 不提供 VPN 断线保护。** 如果 VPN 断开后 macOS 明确指定直连，新连接会跟随系统。
 
 ## 哪些图片会发出去
 
@@ -51,7 +61,7 @@ A local HTTP and WebSocket proxy for Codex on Apple Silicon. The DMG includes th
 
 ## 从源码运行（可选）
 
-使用 DMG 的用户可跳过以下步骤。切勿同时启动前台代理和 DMG 应用，两者共用端口和独立状态目录。
+使用 DMG 的用户可跳过以下步骤。源码版前台代理直接出站，不自动沿用系统代理。它与 DMG 应用共用端口和状态目录，不能同时运行。
 
 ### 安装与本地验证
 

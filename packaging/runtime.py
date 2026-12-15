@@ -99,7 +99,8 @@ def assemble(bundle, cache):
                             "--max-time", "180", URL, "-o", str(archive)], check=True)
             extract_python(archive, resources)
     install_wheels(resources, cache / "wheels" if cache else None)
-    for name in ("codex_slim.py", "codex_slim_ws.py", "scripts/standalone.py", "LICENSE", "SECURITY.md"):
+    for name in ("codex_slim.py", "codex_slim_ws.py", "scripts/standalone.py", "scripts/network.py",
+                 "LICENSE", "SECURITY.md"):
         (resources / name).parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / name, resources / name)
     version = (HERE / "VERSION").read_text().strip()

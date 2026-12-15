@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+ROUTE_HELPER = ROOT.parent / "MacOS/system-route"
 PORT = 8081
 MIN_BYTES = 5_000_000
 _marker = None
@@ -61,7 +62,7 @@ def running():
     """Called after mitmproxy binds its sockets, including on addon reload."""
     from mitmproxy import ctx
 
-    global _marker, _owner_loop
+    global _owner_loop
     addresses = ctx.master.addons.get("proxyserver").listen_addrs()
     port = ctx.options.listen_port
     if not addresses or any(tuple(addr[:2]) != ("127.0.0.1", port) for addr in addresses):
@@ -90,6 +91,29 @@ def running():
         _owner_loop = loop
     state = {"pid": os.getpid(), "port": port, "dry_run": os.environ["SLIM_DRY_RUN"] == "1",
              "min_bytes": int(os.environ["SLIM_MIN_BYTES"])}
+    if os.environ.get("CODEX_SLIM_DESKTOP") == "1":
+        state["route"] = os.environ["SLIM_INITIAL_ROUTE"]
+
+        def route_changed(kind, error):
+            if state.get("route") == kind and state.get("route_error") == error:
+                return
+            if _marker is None or target.lstat().st_ino != _marker[1]:
+                return
+            current = dict(state, route=kind)
+            if error is None:
+                current.pop("route_error", None)
+            else:
+                current["route_error"] = error
+            publish(target, current)
+            state.clear()
+            state.update(current)
+
+        loop.route_changed = route_changed
+    publish(target, state)
+
+
+def publish(target, state):
+    global _marker
     tmp = tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False)
     try:
         with tmp:
@@ -105,6 +129,7 @@ def done():
     global _owner_loop
     if _owner_loop is not None:
         _owner_loop.remove_reader(0)
+        _owner_loop.route_changed = None
         _owner_loop = None
     # Never remove another launcher's replacement marker.
     if _marker is None:
@@ -138,6 +163,17 @@ def main():
                       SLIM_PAUSE_FILE=str(root / "PAUSE"), SLIM_MODE="recent",
                       SLIM_MIN_BYTES=str(MIN_BYTES), SLIM_DRY_RUN="0" if args.apply else "1",
                       SLIM_VERIFY="1")
+    network_args = []
+    if os.environ.get("CODEX_SLIM_DESKTOP") == "1":
+        import runpy
+        path = ROOT / "scripts/network.py"
+        net = runpy.run_path(str(path))
+        try:
+            os.environ["SLIM_INITIAL_ROUTE"] = net["preflight"](ROUTE_HELPER, PORT)
+        except net["RouteError"] as exc:
+            raise SystemExit(exc.code) from None
+        net["install"](ROUTE_HELPER, PORT)
+        network_args = ["-s", str(path)]
     print(f"Codex SlimBar · 127.0.0.1:{PORT} · {'apply' if args.apply else 'dry run'}", flush=True)
     return mitmdump([
         "--listen-host", "127.0.0.1", "--listen-port", str(PORT), "--mode", "regular",
@@ -145,7 +181,7 @@ def main():
         "--set", f"confdir={root / 'mitmproxy'}", "--set", "flow_detail=0",
         "--set", "termlog_verbosity=warn",
         "--allow-hosts", r"^(chatgpt\.com|chat\.openai\.com)(:443)?$",
-        "-s", str(ROOT / "codex_slim.py"), "-s", str(ROOT / "codex_slim_ws.py"),
+        *network_args, "-s", str(ROOT / "codex_slim.py"), "-s", str(ROOT / "codex_slim_ws.py"),
         "-s", str(Path(__file__).resolve()),
     ])
 

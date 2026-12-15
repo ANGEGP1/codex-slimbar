@@ -16,6 +16,10 @@ resources="$app/Contents/Resources"
 xcrun swift packaging/icon.swift "$stage/AppIcon.iconset"
 iconutil -c icns -o "$resources/AppIcon.icns" "$stage/AppIcon.iconset"
 flags=(-target arm64-apple-macosx13.0 -D PACKAGED -file-prefix-map "$PWD"=CodexSlim)
+xcrun swiftc "${flags[@]}" -D ROUTE_TESTS bar/SystemRoute.swift bar/tests/SystemRouteTests.swift -o "$stage/route-tests"
+"$stage/route-tests" --native-pac
+xcrun swiftc "${flags[@]}" -O bar/SystemRoute.swift -o "$app/Contents/MacOS/system-route"
+codesign --force --sign - --timestamp=none "$app/Contents/MacOS/system-route"
 xcrun swiftc "${flags[@]}" bar/Packaged.swift bar/Monitor.swift bar/Stats.swift bar/tests/PackagedTests.swift -o "$stage/app-tests"
 "$stage/app-tests"
 xcrun swiftc "${flags[@]}" -O -o "$app/Contents/MacOS/CodexSlim" bar/{main,Monitor,ChangeWatcher,Stats,Panel,Packaged}.swift -framework Cocoa
