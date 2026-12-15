@@ -120,6 +120,18 @@ final class SlimPanel: NSView {
             y: y + floor((row - size.height) / 2), width: size.width, height: size.height)
     }
 
+    // Use the actual text height for warnings, long image counts and rules.
+    private func note(_ id: String, _ text: String, _ font: CGFloat, color: NSColor = .secondaryLabelColor) {
+        let field = label(id, text, font, color: color)
+        field.cell?.usesSingleLineMode = false
+        field.lineBreakMode = .byWordWrapping
+        field.maximumNumberOfLines = 0
+        let bounds = NSRect(x: 0, y: 0, width: inside, height: 2048)
+        let h = ceil(field.cell!.cellSize(forBounds: bounds).height) + 2
+        field.frame = NSRect(x: margin, y: y, width: inside, height: h)
+        y += h
+    }
+
     private func pair(
         _ id: String, _ left: String, _ right: String, size: CGFloat, height: CGFloat,
         secondary: Bool = false
@@ -176,14 +188,7 @@ final class SlimPanel: NSView {
         y += 25
         if let issue = s.issue {
             y += 7
-            let f = label("issue", issue, sub)
-            f.cell?.usesSingleLineMode = false
-            f.lineBreakMode = .byWordWrapping
-            f.maximumNumberOfLines = 0
-            let h =
-                ceil(f.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: inside, height: 200)).height) + 2
-            f.frame = NSRect(x: margin, y: y, width: inside, height: h)
-            y += h
+            note("issue", issue, sub, color: .labelColor)
         }
         y += 12
         let u = s.usage
@@ -225,24 +230,22 @@ final class SlimPanel: NSView {
         y += 8
         let latest = s.savingSummary
         pair("live", latest.title, latest.value, size: base, height: base + 11)
-        if let hint = latest.note, !s.paused && s.connected {
-            let policy = label("policy", hint, sub, color: .secondaryLabelColor)
-            let h = max(textSize(policy).height + 3, sub + 8)
-            place(policy, margin, h)
-            y += h
+        if let hint = latest.note {
+            y += 2
+            note("summary", hint, sub)
         }
         y += 9
         divider()
         if expanded {
             y += 7
             let row = sub + 12
-            if let policy = s.policyText, policy != latest.note || s.paused || !s.connected {
-                let rule = label("rule", policy, sub, color: .secondaryLabelColor)
-                place(rule, margin, row)
-                y += row
-            }
-            if let last = u.last, last.removed == nil {
-                pair("history", "上次处理方式", "旧规则", size: sub, height: row)
+            if let policy = s.policyText {
+                if policy != latest.note { note("rule", policy, sub, color: .labelColor) }
+                for (i, line) in Snapshot.policyDetails.enumerated() {
+                    y += 2
+                    note("rule-\(i)", line, sub)
+                }
+                y += 5
             }
             pair("week", "本周少传", s.hasData ? compactVolume(w.before - w.after) : "—", size: sub, height: row)
             if w.tokenCount > 0 {

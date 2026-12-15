@@ -30,6 +30,9 @@ import Foundation
         let freshLocal = local.read(probe: { true })
         precondition(freshLocal.condition == .idle && freshLocal.nextStatusCheck == nil)
         precondition(freshLocal.healthText == "本地端口可连接" && freshLocal.threshold == 5_000_000)
+        precondition(freshLocal.policyText == "满 5 MB · 用户上传和工具返回各限最近 2 组")
+        precondition(freshLocal.savingSummary.note == freshLocal.policyText)
+        precondition(Snapshot.policyDetails.contains("0–3 条原图 · 4–6 条缩略图 · 7 条起移除"))
         precondition(freshLocal.hasDisplayChange(from: trial) && freshLocal.canTogglePause)
         precondition(local.read(probe: { false }).condition == .stopped)
         try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)],
@@ -66,6 +69,7 @@ import Foundation
         try runtime(false)
         let current = local.read(now: t, updating: freshLocal, probe: { fatalError("Unexpected log probe") })
         precondition(current.condition == .ready && current.usage.today.count == 1)
+        precondition(current.savingSummary.note == "旧规则")
         try runtime(true)
         let historical = local.read(now: t, probe: { true })
         precondition(historical.usage.today.count == 1 && historical.condition == .dryRun)
@@ -139,15 +143,17 @@ import Foundation
         recovering.now = t.addingTimeInterval(301)
         precondition(recovering.condition == .idle && recovering.nextStatusCheck == t.addingTimeInterval(421))
         snap.usage.last = RewriteInfo(date: t.addingTimeInterval(0.04), before: 8_200_000, after: 1_100_000,
-            full: 5, thumbs: 0, placeholders: 0, ms: 40, transport: "WebSocket", removed: 13)
+            full: 5, thumbs: 3, placeholders: 0, ms: 40, transport: "WebSocket", removed: 13)
         precondition(snap.hasDisplayChange(from: initial))
         precondition(snap.savingSummary.value == "8.2 MB → 1.1 MB")
-        precondition(snap.savingSummary.note == "保留 5 张原图，少传 13 张旧图")
+        precondition(snap.savingSummary.note == "原图 5 张 · 缩略图 3 张 · 移除 13 张")
         let old = snap
         snap.paused = true
+        precondition(snap.policyText == nil && snap.savingSummary.note == old.savingSummary.note)
         precondition(snap.hasDisplayChange(from: old))
         snap = old
         snap.connected = false
+        precondition(snap.policyText == nil)
         precondition(snap.hasDisplayChange(from: old))
         print("Health, pause, failures, timing and formatting tests passed.")
     }

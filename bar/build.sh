@@ -29,8 +29,8 @@ cat > "$bundle/Contents/Info.plist" <<PL
   <key>CFBundleName</key><string>Codex SlimBar</string>
   <key>CFBundleDisplayName</key><string>Codex SlimBar</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.5.1</string>
-  <key>CFBundleVersion</key><string>13</string>
+  <key>CFBundleShortVersionString</key><string>2.6.0</string>
+  <key>CFBundleVersion</key><string>14</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>

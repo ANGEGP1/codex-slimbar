@@ -108,12 +108,28 @@ import PDFKit
         var recentWide = recent
         recentWide.usage.last = RewriteInfo(
             date: now.addingTimeInterval(-87000), before: 999_900_000, after: 126_400_000,
-            full: 14, thumbs: 0, placeholders: 0, ms: 1_456, transport: "HTTP", removed: 2_567)
+            full: 14, thumbs: 6, placeholders: 0, ms: 1_456, transport: "HTTP", removed: 2_567)
+        var thumbOnly = recent
+        thumbOnly.usage.last = RewriteInfo(
+            date: now, before: 12_000_000, after: 600_000,
+            full: 0, thumbs: 7, placeholders: 0, ms: 223, transport: "WebSocket", removed: 0)
+        var many = recent
+        many.usage.last = RewriteInfo(
+            date: now, before: 99_000_000, after: 60_000_000,
+            full: 2_100_000, thumbs: 100_000, placeholders: 0, ms: 480, transport: "HTTP", removed: 900_000)
+        var pausedRecent = recentWide
+        pausedRecent.paused = true
+        var pausedEmpty = empty
+        pausedEmpty.paused = true
         let cases: [(Snapshot, String, [String])] = [
             (sample, "运行中", ["409 MB", "89.6%", "原始 456.5 MB", "实发 47.5 MB", "精简 26 次",
-                                   "19.6 MB → 4.5 MB", sample.policyText!]),
-            (recent, "运行中", ["精简 115 次", "保留 7 张原图，少传 12 张旧图", "19.6 MB → 4.5 MB"]),
-            (recentWide, "运行中", ["999.9 MB → 126.4 MB", "保留 14 张原图，少传 2567 张旧图"]),
+                                   "19.6 MB → 4.5 MB", "旧规则"]),
+            (recent, "运行中", ["精简 115 次", "原图 7 张 · 缩略图 0 张 · 移除 12 张", "19.6 MB → 4.5 MB"]),
+            (recentWide, "运行中", ["999.9 MB → 126.4 MB", "原图 14 张 · 缩略图 6 张 · 移除 2,567 张"]),
+            (thumbOnly, "运行中", ["原图 0 张 · 缩略图 7 张 · 移除 0 张"]),
+            (many, "运行中", ["原图 2,100,000 张 · 缩略图 100,000 张 · 移除 900,000 张"]),
+            (pausedRecent, "已暂停", ["代理仍在转发请求，图片保持原样。", "原图 14 张 · 缩略图 6 张 · 移除 2,567 张"]),
+            (pausedEmpty, "已暂停", ["代理仍在转发请求，图片保持原样。", "暂无记录"]),
             (longValues, "运行中", ["556.8 MB → 6.6 MB"]),
             (good, "运行中", ["精简 115 次", "1.95 GB", "19.6 MB → 4.5 MB"]),
             (idle, "待命", ["尚未精简", "0 MB"]),
@@ -125,7 +141,7 @@ import PDFKit
             (expired, "需要检查", ["健康检查已超过 3 分钟未更新。"]),
             (failed, "需要检查", ["上次精简失败，请求已原样发送。"]),
             (broken, "需要检查", ["暂无数据", "统计日志读取不完整，暂时无法确认节省量。"]),
-            (empty, "待命", ["尚未精简", "暂无记录"]),
+            (empty, "待命", ["尚未精简", "暂无记录", empty.policyText!]),
             (wide, "运行中", ["999.9 MB", ">99.9%"]),
             (Snapshot(), "正在检查", ["暂无数据"]),
         ]
@@ -165,10 +181,18 @@ import PDFKit
                         for word in ["本周少传", "本地代理", "最近检查"] {
                             check(text.contains(word) == expanded, "detail visibility \(word)")
                         }
-                        check(!text.contains { $0.contains("缩略图") || $0.contains("占位") }, "obsolete image tier")
+                        check(!text.contains { $0.contains("占位") || $0.contains("2 轮") }, "obsolete image tier")
                         check(text.contains("旧规则") ==
-                            (expanded && snapshot.usage.last != nil && snapshot.usage.last?.removed == nil),
+                            (snapshot.usage.last != nil && snapshot.usage.last?.removed == nil),
                             "wrong historical attribution")
+                        check(text.contains { $0.hasPrefix("原图 ") } == (snapshot.usage.last?.removed != nil),
+                              "wrong image count visibility")
+                        for line in Snapshot.policyDetails {
+                            check(text.contains(line) == (expanded && snapshot.policyText != nil), "wrong rule visibility")
+                        }
+                        check(text.contains(good.policyText!) ==
+                            (snapshot.policyText != nil && (expanded || snapshot.usage.last == nil)),
+                            "wrong threshold visibility")
                         check(text.contains { $0.hasPrefix("本周省图片 Token") } ==
                             (expanded && snapshot.usage.week.tokenCount > 0), "token visibility")
                         if expanded && snapshot.usage.today.count == 26 {

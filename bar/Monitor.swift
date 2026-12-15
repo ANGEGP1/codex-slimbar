@@ -126,9 +126,14 @@ struct Snapshot {
         }
     }
     var policyText: String? {
-        guard !dryRun, let threshold else { return nil }
-        return "满 " + compactVolume(threshold) + " 才精简，上传和截图各留最近 2 轮"
+        guard connected, !paused, !dryRun, let threshold else { return nil }
+        return "满 " + compactVolume(threshold) + " · 用户上传和工具返回各限最近 2 组"
     }
+    static let policyDetails = [
+        "每条带图消息算一组，组内不限张数",
+        "更早的组移除，其余按后续用户消息数处理",
+        "0–3 条原图 · 4–6 条缩略图 · 7 条起移除",
+    ]
     var savingSummary: (title: String, value: String, note: String?) {
         guard let last = usage.last else {
             return ("上次精简", loaded ? "暂无记录" : "读取中", policyText)
@@ -136,9 +141,11 @@ struct Snapshot {
         let df = DateFormatter()
         df.locale = Locale(identifier: "zh_CN")
         df.dateFormat = Calendar.current.isDate(last.date, inSameDayAs: now) ? "HH:mm" : "M/d HH:mm"
-        let note = last.removed.map { "保留 \(last.full) 张原图，少传 \($0) 张旧图" }
+        let note = last.removed.map { removed in
+            "原图 \(countText(Int64(last.full))) 张 · 缩略图 \(countText(Int64(last.thumbs))) 张 · 移除 \(countText(Int64(removed))) 张"
+        }
         return ("上次精简 · " + df.string(from: last.date),
-                compactVolume(last.before) + " → " + compactVolume(last.after), note ?? policyText)
+                compactVolume(last.before) + " → " + compactVolume(last.after), note ?? "旧规则")
     }
 
     func hasDisplayChange(from previous: Snapshot) -> Bool {

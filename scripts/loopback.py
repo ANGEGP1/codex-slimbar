@@ -3,6 +3,7 @@ import base64
 import hashlib
 import http.client
 import http.server
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,8 @@ import sys
 import tempfile
 import threading
 import time
+
+from PIL import Image
 
 # wsproto ships with mitmproxy. It handles masking and fragmented messages.
 from wsproto.connection import CLIENT, SERVER, Connection
@@ -35,6 +38,29 @@ def cases(apply):
         pad = "a" * (size - len(payload(rows)))
         raw = payload(rows, pad)
         expected = raw if not apply or size < LIMIT else payload([dict(rows[0], output="")] + rows[1:], pad)
+        yield raw, MARKER + hashlib.sha256(expected).hexdigest()
+
+    # Same synthetic picture, different positions. At the threshold, both
+    # sources must omit the seven-turn-old group and thumbnail the other.
+    def picture(fmt, size, **options):
+        encoded = io.BytesIO()
+        Image.new("RGB", size, (42, 120, 80)).save(encoded, fmt, **options)
+        url = f"data:image/{fmt};base64," + base64.b64encode(encoded.getvalue()).decode()
+        return {"type": "input_image", "image_url": url, "detail": "low"}
+    src = picture("png", (1152, 576), compress_level=1)
+    thumb = picture("webp", (768, 384), quality=62, method=4)
+    def pair(images, key):
+        return [{"role": "user", "content": images},
+                {"type": "function_call_output", "call_id": key, "output": images}]
+    tail = [{"role": "user", "content": "continue"}] * 4
+    gap = tail[:2]
+    rows = pair([src], "a") + gap + pair([src], "b") + tail
+    changed = pair("", "a") + gap + pair([thumb], "b") + tail
+    for size in (LIMIT - 1, LIMIT):
+        pad = "b" * (size - len(payload(rows)))
+        raw = payload(rows, pad)
+        assert len(raw) == size
+        expected = payload(changed, pad) if apply and size >= LIMIT else raw
         yield raw, MARKER + hashlib.sha256(expected).hexdigest()
 
 
@@ -155,7 +181,9 @@ def run(src, tmp, origin, apply):
     events = [json.loads(line) for line in logs.read_bytes().splitlines()]
     kinds = [item["event"] for item in events]
     action = "rewrite" if apply else "dry-run"
-    assert kinds.count(action) == kinds.count("ws-" + action) == 1, kinds
+    for key in (action, "ws-" + action):
+        counts = [(e["removed"], e["thumbs"], e["placeholders"]) for e in events if e["event"] == key]
+        assert counts == [(1, 0, 0), (2, 2, 0)], (key, counts)
     if not apply:
         assert not {"rewrite", "ws-rewrite"}.intersection(kinds), kinds
     assert "backend-error" in kinds and "fallback" not in kinds, kinds

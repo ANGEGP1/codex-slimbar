@@ -2,8 +2,8 @@
 """Codex SlimBar HTTP addon and shared image policy.
 
 Load codex_slim_ws.py alongside this file for WebSocket requests. The default
-recent policy keeps the last two image-bearing groups per source. It never
-invokes the optional image reader or the legacy thumbnail encoder.
+recent policy considers the last two image-bearing groups per source. Count
+later user messages in this payload to keep, downscale or omit each group.
 
 The transport gates on the incoming payload size, then calls rewrite_body on
 plain JSON. Every failed rewrite returns the original payload. The cooperative
@@ -77,7 +77,7 @@ class Cfg:
         self.keep_turn_max = _integer("SLIM_KEEP_TURN_MAX", 0)
         self.thumb_w = _integer("SLIM_THUMB_W", 768, minimum=1, maximum=8192)
         self.thumb_q = _integer("SLIM_THUMB_Q", 62, minimum=1, maximum=100)
-        self.thumb_fmt = str(_env("SLIM_THUMB_FMT", "jpeg")).lower()
+        self.thumb_fmt = str(_env("SLIM_THUMB_FMT", "webp" if self.mode == "recent" else "jpeg")).lower()
         self.min_bytes = _integer("SLIM_MIN_BYTES", 5000000)
         self.hosts = [h.strip().lower() for h in str(_env("SLIM_HOSTS", "chatgpt.com,chat.openai.com")).split(",") if h.strip()]
         self.path_mark = str(_env("SLIM_PATH_MARK", "/backend-api/codex/responses"))
@@ -420,26 +420,45 @@ def make_thumb(img_bytes: bytes, cfg: Cfg) -> tuple[bytes, tuple]:
     fmt = str(getattr(cfg, "thumb_fmt", "jpeg") or "jpeg").lower()
     tw = int(cfg.thumb_w)
     tq = int(cfg.thumb_q)
-    key = _thumb_key(img_bytes, tw, tq, fmt)
+    wmethod = max(0, min(6, int(getattr(cfg, "webp_method", 4))))
+    draft = bool(getattr(cfg, "draft", False))
+    fast_resize = bool(getattr(cfg, "fast_resize", False))
+    recent = cfg.mode == "recent"
+    key = bytes((recent, draft, fast_resize, wmethod)) + _thumb_key(img_bytes, tw, tq, fmt)
     hit = _cache_get(key)
     if hit is not None:
         return hit
 
-    wmethod = max(0, min(6, int(getattr(cfg, "webp_method", 4))))
-    draft = bool(getattr(cfg, "draft", False))
-    fast_resize = bool(getattr(cfg, "fast_resize", False))
-
-    im = Image.open(io.BytesIO(img_bytes))
+    formats = ("PNG", "JPEG", "WEBP", "GIF") if recent else None
+    im = Image.open(io.BytesIO(img_bytes), formats=formats)
+    if recent and (im.width * im.height > 32_000_000 or getattr(im, "is_animated", False)):
+        # Avoid oversized decode buffers and never silently discard animation frames.
+        return None, im.size
     # `w, h` is the *source* geometry and is what `dims` reports; every later
     # step is derived from it so a draft-downscaled decode cannot change the
     # output size (the edge-case contract: never upscale, exact target dims).
     w, h = im.size
-    if draft and w > tw and im.format in ("JPEG", "MPO", "WEBP"):
+    oriented = recent and im.getexif().get(274, 1) != 1
+    if draft and not oriented and w > tw and im.format in ("JPEG", "MPO", "WEBP"):
         try:
             im.draft("RGB", (tw, max(1, round(h * tw / w))))
         except Exception:
             pass
     im.load()
+    if oriented:
+        # Phone photos can store orientation in EXIF. Apply it before we
+        # discard metadata, otherwise the thumbnail can be sideways.
+        from PIL import ImageOps
+        im = ImageOps.exif_transpose(im)
+        w, h = im.size
+    alpha = recent and ("A" in im.getbands() or "transparency" in im.info)
+    if alpha:
+        # Keep hidden pixels hidden. WebP supports alpha, JPEG needs a matte.
+        im = im.convert("RGBA")
+        if fmt != "webp":
+            canvas = Image.new("RGB", im.size, "white")
+            canvas.paste(im, mask=im.getchannel("A"))
+            im = canvas
     if w > tw:
         th = max(1, round(h * tw / w))
         if fast_resize:
@@ -456,7 +475,7 @@ def make_thumb(img_bytes: bytes, cfg: Cfg) -> tuple[bytes, tuple]:
     if fmt == "webp":
         # method is pinned from cfg (never from thread count / timing), so the
         # same image always yields the same bytes.
-        im.convert("RGB").save(out, "WEBP", quality=tq, method=wmethod)
+        (im if alpha else im.convert("RGB")).save(out, "WEBP", quality=tq, method=wmethod)
         mime = "webp"
     else:
         im.convert("RGB").save(out, "JPEG", quality=tq, **JPEG_KW)
@@ -535,7 +554,7 @@ def _get_pool(n: int):
         return ex
 
 
-def _thumb_one(obj: bytes, cfg: Cfg, dl: Deadline, old: bool = False):
+def _thumb_one(obj: bytes | memoryview, cfg: Cfg, dl: Deadline, old: bool = False):
     """One unit of parallel work: input_image object in, replacement object out.
 
     Everything image-specific goes through `make_thumb` (module global, so tests
@@ -550,7 +569,7 @@ def _thumb_one(obj: bytes, cfg: Cfg, dl: Deadline, old: bool = False):
     if not du:
         return None, "no-data-url", ""
     try:
-        img_bytes = base64.b64decode(du.group(2))
+        img_bytes = base64.b64decode(du.group(2), validate=cfg.mode == "recent")
     except Exception as e:
         return None, "bad-b64", "b64: %s" % type(e).__name__
 
@@ -569,6 +588,12 @@ def _thumb_one(obj: bytes, cfg: Cfg, dl: Deadline, old: bool = False):
     if url is None:
         return None, "kept-bigger", ""
 
+    if cfg.mode == "recent":
+        # Preserve the exact image shell (including type, detail and spacing).
+        if len(url) >= du.end() - du.start() - 2:
+            return None, "kept-bigger", ""
+        return b"".join((obj[:du.start()+1], url, obj[du.end()-1:])), "thumb", ""
+
     dm = DETAIL_RE.search(obj)
     parts = [b'{"type":"input_image","image_url":"', url, b'"']
     if dm:
@@ -576,6 +601,13 @@ def _thumb_one(obj: bytes, cfg: Cfg, dl: Deadline, old: bool = False):
         parts.append(b',"detail":"high"')
     parts.append(b"}")
     return b"".join(parts), "thumb", ""
+
+
+def _thumb_workers(cfg: Cfg) -> int:
+    workers = max(1, int(getattr(cfg, "parallel", 1) or 1))
+    # A retained group can have many full-size phone photos. Limit simultaneous
+    # decode buffers without limiting the number of pictures in the group.
+    return min(workers, 4) if cfg.mode == "recent" else workers
 
 
 def _run_thumbs(targets: list, cfg: Cfg, dl: Deadline):
@@ -589,10 +621,10 @@ def _run_thumbs(targets: list, cfg: Cfg, dl: Deadline):
     results: list = [None] * n
     reasons: list = ["deadline"] * n
     errors: list = [""] * n
-    workers = max(1, int(getattr(cfg, "parallel", 1) or 1))
+    workers = _thumb_workers(cfg)
     # targets 从旧到新；最新的 ph_keep 张仍出缩略图，更老的换占位
     ph_keep = max(0, int(getattr(cfg, "placeholder_keep", 0) or 0))
-    ph_before = (n - ph_keep) if (ph_keep > 0 and n > ph_keep) else 0
+    ph_before = (n - ph_keep) if cfg.mode == "thumb" and 0 < ph_keep < n else 0
     abort_mode = str(getattr(cfg, "budget_mode", "abort") or "abort").lower() != "partial"
 
     if workers > 1 and n > 1:
@@ -769,8 +801,8 @@ def _image_span(body: bytes, match, items: list, slot: int) -> tuple[int, int]:
     return start, end
 
 
-def _omit_ranges(body: bytes, ranges: list) -> bytes:
-    """Remove complete runs of sibling array elements and exactly one separator."""
+def _omit_ranges(body: bytes, ranges: list, replacements=()) -> bytes:
+    """Splice image replacements and remove runs of siblings in one pass."""
     runs = []
     separator = re.compile(rb"\s*,\s*")
     for a, b in sorted(ranges):
@@ -778,11 +810,7 @@ def _omit_ranges(body: bytes, ranges: list) -> bytes:
             runs[-1] = (runs[-1][0], b)
         else:
             runs.append((a, b))
-    # Slices of the view share the original buffer. Only the final join
-    # allocates the outgoing payload, even with interleaved large originals.
-    view = memoryview(body)
-    out = []
-    cursor = 0
+    edits = list(replacements)
     for a, b in runs:
         while a > 0 and body[a-1] in b" \r\n\t":
             a -= 1
@@ -792,25 +820,33 @@ def _omit_ranges(body: bytes, ranges: list) -> bytes:
         if left == b"[" and right == b"]":
             # Preserve the message and call_id. String-typed tool output and
             # message content can be empty, with no synthetic input_text items.
-            out.extend((view[cursor:a-1], b'""'))
-            cursor = b + 1
+            edits.append((a-1, b+1, b'""'))
         elif left == b"[" and right == b",":
-            out.append(view[cursor:a])
-            cursor = b + 1
+            edits.append((a, b+1, b""))
         elif left == b"," and right in (b",", b"]"):
-            out.append(view[cursor:a-1])
-            cursor = b
+            edits.append((a-1, b, b""))
         else:
             raise SlimFallback(F_STRUCTURE, "unexpected image array boundaries")
+    # Slices share the original buffer until the final join.
+    view = memoryview(body)
+    out = []
+    cursor = 0
+    for a, b, replacement in sorted(edits):
+        if a < cursor:
+            raise SlimFallback(F_STRUCTURE, "overlapping image edits")
+        out.extend((view[cursor:a], replacement))
+        cursor = b
     out.append(view[cursor:])
     return b"".join(out)
 
 
-def _recent_ranges(body: bytes, matches: list) -> list:
-    """Return offsets only. Release decoded input before building the output."""
+def _recent_plan(body: bytes, matches: list) -> tuple[list, list]:
+    """Count subsequent user messages, never tool calls or proxy invocations."""
     messages, indices = _indexed_messages(body, matches)
-    uploads, tools = [], []
-    for msg in messages:
+    groups = {"user": 0, "tool": 0}
+    later_users = 0
+    ranges, targets = [], []
+    for msg in reversed(messages):
         if not isinstance(msg, dict):
             continue
         role = msg.get("role")
@@ -820,31 +856,24 @@ def _recent_ranges(body: bytes, matches: list) -> list:
             items = msg.get("output")
         else:
             continue
-        # Other schemas, e.g. required computer_call_output screenshot objects,
-        # cannot safely lose their payload. Do not rewrite those structures.
+        age = later_users
+        if role == "user":
+            # A text-only follow-up can be a string or an array of parts.
+            if isinstance(items, (str, list)):
+                later_users += 1
         if not isinstance(items, list):
             continue
         group = [(indices[id(item)], pos) for pos, item in enumerate(items)
                  if id(item) in indices]
-        if group:
-            (uploads if role == "user" else tools).append((items, group))
-
-    return [_image_span(body, matches[idx], items, pos)
-            for source in (uploads, tools) for items, group in source[:-2]
-            for idx, pos in group]
-
-
-def _recent_only(body: bytes, matches: list, cfg: Cfg, stats: dict) -> bytes:
-    """Retain two image-bearing messages per source. No thumbnail or placeholder."""
-    ranges = _recent_ranges(body, matches)
-    stats["removed"] = len(ranges)
-    stats["full_kept"] = len(matches) - len(ranges)
-    if not ranges:
-        stats["skipped"] = "all-images-recent"
-        return body
-    new = _omit_ranges(body, ranges)
-    _verify_output(body, new, stats, cfg)
-    return new
+        if not group:
+            continue
+        source = "user" if role == "user" else "tool"
+        groups[source] += 1
+        if groups[source] > 2 or age > 6:
+            ranges.extend(_image_span(body, matches[idx], items, pos) for idx, pos in group)
+        elif age > 3:
+            targets.extend(idx for idx, _ in group)
+    return ranges, sorted(targets)
 
 
 def _image_layout(body: bytes, matches: list, keep_tools: int) -> tuple[set[int], dict]:
@@ -909,34 +938,40 @@ def _rewrite_inner(body: bytes, cfg: Cfg, stats: dict) -> bytes:
         stats["skipped"] = "no-input-image"
         return body
 
-    if cfg.mode == "recent":
-        return _recent_only(body, matches, cfg, stats)
-
     n = len(matches)
     keep = max(0, cfg.keep_full)
     labels = {}
-    if getattr(cfg, "keep_turn_max", 0) > 0:
+    ranges = []
+    if cfg.mode == "recent":
+        ranges, target_ids = _recent_plan(body, matches)
+        stats["removed"] = len(ranges)
+    elif getattr(cfg, "keep_turn_max", 0) > 0:
         protected, labels = _image_layout(body, matches, keep)
         # All remaining images share the same thumbnail window in wire order.
         target_ids = [i for i in range(n) if i not in protected]
     else:
         target_ids = list(range(max(0, n - keep)))
     if not target_ids:
-        stats["full_kept"] = n
-        stats["skipped"] = "all-images-recent"
-        return body
+        stats["full_kept"] = n - len(ranges)
+        if not ranges:
+            stats["skipped"] = "all-images-recent"
+            return body
+        new = _omit_ranges(body, ranges)
+        _verify_output(body, new, stats, cfg)
+        return new
 
     # Thumbnails first (parallel), then a single ordered pass over the body so
     # every non-image byte is preserved exactly as before.
     dl = _stage_deadline(cfg)
-    targets = [matches[i].group(0) for i in target_ids]
+    view = memoryview(body)
+    targets = [view[matches[i].start():matches[i].end()] for i in target_ids]
     t_thumbs = time.perf_counter()
     try:
         results, reasons, errors = _run_thumbs(targets, cfg, dl)
     finally:
         t_thumbs = time.perf_counter() - t_thumbs
         stats["prof"] = {
-            "workers": max(1, int(getattr(cfg, "parallel", 1) or 1)),
+            "workers": _thumb_workers(cfg),
             "scan_ms": round(t_scan * 1000.0, 1),
             "thumbs_ms": round(t_thumbs * 1000.0, 1),
             "cache_hits": _THUMB_CACHE.hits - hits0,
@@ -947,9 +982,8 @@ def _rewrite_inner(body: bytes, cfg: Cfg, stats: dict) -> bytes:
 
     # Splice only the rewritten positions. Every protected image and all
     # intervening bytes come directly from the original request.
-    stats["full_kept"] = n - len(target_ids)
-    out = []
-    pos = 0
+    stats["full_kept"] = n - len(target_ids) - len(ranges)
+    replacements = []
     for i, match_id in enumerate(target_ids):
         repl = results[i]
         if repl is None:
@@ -968,11 +1002,12 @@ def _rewrite_inner(body: bytes, cfg: Cfg, stats: dict) -> bytes:
             stats["placeholders"] += 1
         else:
             stats["thumbs"] += 1
-        out.extend((body[pos:m.start()], repl))
-        pos = m.end()
+        replacements.append((m.start(), m.end(), repl))
 
-    out.append(body[pos:])
-    new = b"".join(out)
+    if not ranges and not replacements and cfg.mode == "recent":
+        stats["skipped"] = "no-smaller-thumbnail"
+        return body
+    new = _omit_ranges(body, ranges, replacements)
     _verify_output(body, new, stats, cfg)
     return new
 

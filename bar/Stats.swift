@@ -21,7 +21,7 @@ struct RewriteInfo: Equatable {
     let before: Int64, after: Int64
     let full: Int, thumbs: Int, placeholders: Int, ms: Int
     let transport: String
-    // Older entries recorded thumbnails and placeholders instead of removals.
+    // A missing removal count identifies legacy entries. Zero is a real count.
     var removed: Int? = nil
 }
 
@@ -204,7 +204,7 @@ final class StatsReader {
         let item = RewriteInfo(
             date: date, before: before, after: after,
             full: Int(number("full_kept") ?? 0), thumbs: Int(number("thumbs") ?? 0),
-            placeholders: Int(number("placeholders") ?? 0), ms: Int(number("ms") ?? 0),
+            placeholders: Int(number("placeholders") ?? number("placeholder") ?? 0), ms: Int(number("ms") ?? 0),
             transport: event == "ws-rewrite" || obj["transport"] as? String == "websocket"
                 ? "WebSocket" : "HTTP",
             removed: number("removed").map { Int($0) })

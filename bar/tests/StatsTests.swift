@@ -87,12 +87,19 @@ import Foundation
         let recent = load()
         precondition(recent.last?.full == 7 && recent.last?.removed == 12)
         precondition(recent.last?.thumbs == 0 && recent.last?.placeholders == 0)
-        try append(line(21, "rewrite", transfer + #","full_kept":4,"removed":0"#))
-        precondition(load().last?.removed == 0)
+        try append(line(21, "rewrite", transfer + #","full_kept":4,"thumbs":9,"removed":0,"placeholder":0"#))
+        let thumbOnly = load().last
+        precondition(thumbOnly?.removed == 0 && thumbOnly?.thumbs == 9 && thumbOnly?.full == 4)
         let earlierCount = load().today.count
         try append(line(21, "rewrite", #","wire_before":2000,"wire_after":120,"removed":3"#))
         let tied = reader.load(now: start.addingTimeInterval(100), eventsOnly: true)
         precondition(tied.today.count == earlierCount + 1 && tied.last?.before == 2000 && tied.last?.removed == 3)
+        try append(line(22, "ws-rewrite", transfer + #","full_kept":3,"thumbs":4,"removed":5,"placeholders":0"#))
+        let aged = load().last
+        precondition(aged?.full == 3 && aged?.thumbs == 4 && aged?.removed == 5 && aged?.placeholders == 0)
+        try append(line(23, "rewrite", transfer + #","placeholder":7"#))
+        let historical = load().last
+        precondition(historical?.placeholders == 7 && historical?.removed == nil)
         try Data(line(22, "rewrite", transfer).utf8).write(to: log, options: .atomic)
         let rotated = reader.load(now: start.addingTimeInterval(100), eventsOnly: true)
         precondition(rotated.last?.date == start.addingTimeInterval(22) && rotated.today.count == 3)

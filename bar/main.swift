@@ -178,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if s.loaded {
             let last = s.savingSummary
             tip += "\n" + last.title + "  " + last.value
+            if let note = last.note { tip += "\n" + note }
         }
         if let note = s.issue { tip += "\n" + note }
         b.toolTip = tip
