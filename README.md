@@ -1,10 +1,20 @@
 # Codex Slim
 
-**[下载 Mac 安装包 · Apple Silicon](https://github.com/ANGEGP1/codex-slim/releases/latest)**　·　[使用前了解隐私](SECURITY.md)　·　[MIT](LICENSE)
+**[下载 Mac 安装包 · Apple Silicon](https://github.com/ANGEGP1/codex-slim/releases/latest)**　·　[让 AI 帮忙安装](#让-ai-帮忙安装)　·　[使用前了解隐私](SECURITY.md)　·　[MIT](LICENSE)
 
 Codex Slim 帮你减少长对话里反复上传的旧截图。它在本机处理符合条件的外发请求，菜单栏显示今天少传了多少数据。不会改写 Codex 会话，也不会调用其他模型。
 
 A local HTTP and WebSocket proxy for Codex on Apple Silicon. The DMG includes the menu bar app, Python and dependencies. Independent project, unaffiliated with OpenAI.
+
+## 让 AI 帮忙安装
+
+把这段话发给能操作 Mac 的 AI 助手即可。[查看完整安装步骤](INSTALL-AI.md)
+
+```text
+请按 https://github.com/ANGEGP1/codex-slim/blob/main/INSTALL-AI.md 帮我安装 Codex Slim。
+检查兼容性，从官方 Releases 下载并校验 DMG，安装到我的个人应用程序文件夹。
+不要覆盖已有安装、修改系统代理或证书信任，也不要退出当前 Codex。装好后告诉我怎么试运行。
+```
 
 ## 下载与安装
 
