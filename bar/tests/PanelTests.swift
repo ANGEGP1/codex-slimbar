@@ -159,7 +159,7 @@ import PDFKit
                         let views = panel.subviews.filter { !$0.isHidden }
                         let labels = views.compactMap { $0 as? NSTextField }
                         let text = Set(labels.map(\.stringValue))
-                        for word in expected + [status, "今日少传", "Codex Slim"] {
+                        for word in expected + [status, "今日少传", "Codex SlimBar"] {
                             check(text.contains(word), "missing \(word)")
                         }
                         for word in ["本周少传", "本地代理", "最近检查"] {

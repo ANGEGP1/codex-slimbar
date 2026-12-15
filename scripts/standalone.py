@@ -98,7 +98,7 @@ def done():
 
 def main():
     check_platform()
-    parser = argparse.ArgumentParser(description="Codex Slim for Apple Silicon", allow_abbrev=False)
+    parser = argparse.ArgumentParser(description="Codex SlimBar for Apple Silicon", allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="check the interpreter without starting the proxy")
     mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
@@ -117,7 +117,7 @@ def main():
                       SLIM_PAUSE_FILE=str(root / "PAUSE"), SLIM_MODE="recent",
                       SLIM_MIN_BYTES=str(MIN_BYTES), SLIM_DRY_RUN="0" if args.apply else "1",
                       SLIM_VERIFY="1")
-    print(f"Codex Slim · 127.0.0.1:{PORT} · {'apply' if args.apply else 'dry run'}", flush=True)
+    print(f"Codex SlimBar · 127.0.0.1:{PORT} · {'apply' if args.apply else 'dry run'}", flush=True)
     return mitmdump([
         "--listen-host", "127.0.0.1", "--listen-port", str(PORT), "--mode", "regular",
         "--set", "connection_strategy=lazy", "--set", "ssl_insecure=false",

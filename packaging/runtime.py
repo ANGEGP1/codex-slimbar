@@ -61,7 +61,7 @@ def install_wheels(resources, wheels):
     if hashlib.sha256(certs.read_bytes()).hexdigest() != "bbeb79f2976fa345597f0ec5626216af56f9359a389b2b6205cb64e7a9d02937":
         raise RuntimeError("Review the certificate module before packaging a different wheel")
     source, count = re.subn(r'(?s)# Compromised eMudhra.*?EMUDHRA_CHAIN_PEM = b""".*?"""',
-                            '# Static chain omitted by Codex Slim.\nEMUDHRA_CHAIN_PEM = b""', certs.read_text())
+                            '# Static chain omitted by Codex SlimBar.\nEMUDHRA_CHAIN_PEM = b""', certs.read_text())
     if count != 1:
         raise RuntimeError("Unexpected certificate module layout")
     certs.write_text(source)
@@ -73,7 +73,7 @@ def install_wheels(resources, wheels):
     packages = sorted(dest.glob("*.dist-info"))
     if len(packages) != 44:
         raise RuntimeError("Incomplete dependency set")
-    notices = ["Codex Slim includes CPython from Astral python-build-standalone.",
+    notices = ["Codex SlimBar includes CPython from Astral python-build-standalone.",
                URL, "Python terms: python/lib/python3.12/LICENSE.txt",
                "The bundled mitmproxy excludes the static eMudhra chain and macOS redirect/trust helpers.",
                "Wheel metadata and license texts in python/lib/python3.12/site-packages/:"]
@@ -105,11 +105,11 @@ def assemble(bundle, cache):
     version = (HERE / "VERSION").read_text().strip()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Invalid version")
-    info = dict(CFBundleExecutable="CodexSlim", CFBundleName="Codex Slim", CFBundleDisplayName="Codex Slim",
+    info = dict(CFBundleExecutable="CodexSlim", CFBundleName="Codex SlimBar", CFBundleDisplayName="Codex SlimBar",
                 CFBundleIdentifier="local.codex-slim.desktop", CFBundlePackageType="APPL",
                 CFBundleShortVersionString=version, CFBundleVersion=version, CFBundleIconFile="AppIcon",
                 LSMinimumSystemVersion="13.0", LSUIElement=True, NSHighResolutionCapable=True,
-                NSPrincipalClass="NSApplication", NSHumanReadableCopyright="Codex Slim contributors · MIT")
+                NSPrincipalClass="NSApplication", NSHumanReadableCopyright="Codex SlimBar · MIT")
     (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
 
 

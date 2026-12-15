@@ -5,7 +5,7 @@ import Foundation
 @main struct PackagedTests {
     static func main() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("Codex Slim " + UUID().uuidString)
+        let root = fm.temporaryDirectory.appendingPathComponent("Codex SlimBar " + UUID().uuidString)
         defer { try? fm.removeItem(at: root) }
         for path in [".codex", "other", "mitmproxy", "python/bin"] {
             try fm.createDirectory(at: root.appendingPathComponent(path), withIntermediateDirectories: true)

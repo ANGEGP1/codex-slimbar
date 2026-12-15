@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WebSocket transport for Codex Slim. Never log message contents."""
+"""WebSocket transport for Codex SlimBar. Never log message contents."""
 from __future__ import annotations
 
 import os

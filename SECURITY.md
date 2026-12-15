@@ -1,4 +1,6 @@
-# 隐私与安全说明
+# Codex SlimBar 隐私与安全说明
+
+请认准 [ANGEGP1/codex-slimbar](https://github.com/ANGEGP1/codex-slimbar)。同名项目可能来自不同发布者。安装不代表同意接入，是否启动代理和通过它启动 Codex 由使用者本人决定。
 
 ## 信任边界
 
@@ -8,11 +10,11 @@
 
 ## DMG 应用
 
-- 应用由 GitHub Actions 从公开源码构建，以临时签名校验内容完整性。它没有 Apple Developer ID 签名或 Apple 公证。请仅从本项目的 GitHub Releases 下载，确认信任源码并核对同一版本的 SHA-256。文件校验值无法证明开发者身份。
+- 应用由 GitHub Actions 从公开源码构建，以临时签名校验内容完整性。它没有 Apple Developer ID 签名或 Apple 公证。请仅从 [本项目的 GitHub Releases](https://github.com/ANGEGP1/codex-slimbar/releases/latest) 下载，确认信任源码并核对同一版本的 SHA-256。文件校验值无法证明开发者身份。
 - 选择模式后，应用检查系统代理、环境变量和 Codex 目录中的 `.env`（最多 1 MiB，只读）。检查只用于发现冲突的代理和证书设置，内容不写入日志。发现已有配置、目录不安全或端口不可用时会停止接入。它不需要全局证书信任，不编辑系统或 Codex 配置。
 - 点击“启动 Codex”时，应用只给新启动的 Codex 进程传递临时代理地址、本地地址排除项和公有 CA 路径。子进程可能继承这些设置。若已启动的代理退出，该次 Codex 的网络可能中断。保存工作，退出 Codex 后直接重新打开即可。
 - 内置的 Python、依赖和许可说明位于应用的 Contents/Resources。发行构建排除了 mitmproxy 的可选静态证书链、额外的系统重定向及信任工具和 Tornado 测试密钥。首启在本机创建专用 CA。请勿分享该目录的私钥。
-- 独立版和 DMG 共用下述状态目录。关闭 DMG 菜单栏应用会停止它自己启动的代理。若使用源码版前台代理，关闭单独编译的菜单栏只会关闭该面板。
+- Codex SlimBar、旧版 `Codex Slim.app` 和源码版前台代理共用 8081 端口及下述状态目录，不能同时运行。关闭 DMG 菜单栏应用会停止它自己启动的代理。若使用源码版前台代理，关闭单独编译的菜单栏只会关闭该面板。
 
 ## 数据落点
 

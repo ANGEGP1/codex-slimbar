@@ -167,7 +167,7 @@ final class SlimPanel: NSView {
         dividers.forEach { $0.isHidden = true }
         dividerIndex = 0
         logo.frame = NSRect(x: margin, y: y + 3, width: 19, height: 19)
-        place(label("name", "Codex Slim", base + 2, .semibold), margin + 24, 25)
+        place(label("name", "Codex SlimBar", base + 2, .semibold), margin + 24, 25)
         let status = label("status", s.condition.title, sub, .medium, color: s.condition.tint)
         place(status, width - margin, 25, right: true)
         indicator.image = NSImage(systemSymbolName: s.condition.symbol, accessibilityDescription: nil)

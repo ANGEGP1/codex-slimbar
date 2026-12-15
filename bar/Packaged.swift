@@ -15,7 +15,7 @@ enum DesktopRoute {
         let settings = [system] + Array((system["__SCOPED__"] as? [String: [String: Any]] ?? [:]).values)
         let enabled = ["HTTPEnable", "HTTPSEnable", "SOCKSEnable", "ProxyAutoConfigEnable", "ProxyAutoDiscoveryEnable"]
         if settings.contains(where: { group in enabled.contains { (group[$0] as? NSNumber)?.boolValue == true } }) {
-            return "检测到系统代理或自动代理（PAC）。Codex Slim 会直接联网，无法沿用现有代理。请保持原设置，正常打开 Codex。"
+            return "检测到系统代理或自动代理（PAC）。Codex SlimBar 会直接联网，无法沿用现有代理。请保持原设置，正常打开 Codex。"
         }
         if env.contains(where: { key, value in
             keys.contains(key.uppercased()) && !value.isEmpty
@@ -43,7 +43,7 @@ enum DesktopRoute {
               data.count == info.st_size, let text = String(data: data, encoding: .utf8) else { return unreadable }
         let pattern = #"(?im)^\s*(?:export\s+)?["']?(?:"# + keys.joined(separator: "|") + #")["']?\s*="#
         if text.replacingOccurrences(of: "\u{feff}", with: "").range(of: pattern, options: .regularExpression) != nil {
-            return "Codex 的 .env 已设置代理或证书。为避免覆盖，请继续使用原配置。Codex Slim 没有修改该文件。"
+            return "Codex 的 .env 已设置代理或证书。为避免覆盖，请继续使用原配置。Codex SlimBar 没有修改该文件。"
         }
         return nil
     }
@@ -135,10 +135,10 @@ final class PackagedSession {
 
     func start() -> Bool {
         guard acquireLock(in: FileManager.default.temporaryDirectory) else {
-            ask("无法启动第二个 Codex Slim", "请查看菜单栏中的 Codex Slim，或检查临时目录的访问权限。")
+            ask("无法启动第二个 Codex SlimBar", "请查看菜单栏中的 Codex SlimBar，或检查临时目录的访问权限。")
             return false
         }
-        let choice = ask("如何使用 Codex Slim？", """
+        let choice = ask("如何使用 Codex SlimBar？", """
         试运行只估算，原图照常发送。开启精简后，满 5 MB 的请求只保留用户上传和 AI 截图各最近 2 轮，模型看不到省略的旧图。
 
         两种模式都会在本机解密目标站点的 HTTPS 请求，代理可见对话和登录凭据。不会安装系统证书。
@@ -148,11 +148,11 @@ final class PackagedSession {
         guard choice == 0 || choice == 1, noConflict() else { return false }
         trial = choice == 0
         guard !proxyListening() else {
-            ask("本地端口 8081 已被占用", "请先确认占用程序的用途。Codex Slim 未接入或停止其他代理。")
+            ask("本地端口 8081 已被占用", "请先确认占用程序的用途。Codex SlimBar 未接入或停止其他代理。")
             return false
         }
         guard let resources = Bundle.main.resourceURL else {
-            ask("缺少应用资源", "请重新下载完整的 Codex Slim 应用。")
+            ask("缺少应用资源", "请重新下载完整的 Codex SlimBar 应用。")
             return false
         }
         let fm = FileManager.default
@@ -169,7 +169,7 @@ final class PackagedSession {
         child = process
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
             guard let self, !self.offered, !self.stopping, self.child?.isRunning == true else { return }
-            self.ask("本地代理启动超时", "请检查 8081 端口和独立目录权限，然后重新打开 Codex Slim。")
+            self.ask("本地代理启动超时", "请检查 8081 端口和独立目录权限，然后重新打开 Codex SlimBar。")
             NSApp.terminate(nil)
         }
         return true
@@ -209,7 +209,7 @@ final class PackagedSession {
               let env = DesktopRoute.environment(directory: directory, pid: child.processIdentifier,
                                                  trial: trial, listening: proxyListening),
               child.isRunning else {
-            ask("本地代理尚未就绪", "未能确认本次代理和公有证书。请稍后重试，或重新打开 Codex Slim。")
+            ask("本地代理尚未就绪", "未能确认本次代理和公有证书。请稍后重试，或重新打开 Codex SlimBar。")
             return
         }
         guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else {
@@ -234,7 +234,7 @@ final class PackagedSession {
     }
 
     func changeMode() {
-        if ask("切换模式需要重新打开", "先正常退出 Codex，再退出并重新打开 Codex Slim，选择需要的模式。", ["取消", "退出 Codex Slim"]) == 1 {
+        if ask("切换模式需要重新打开", "先正常退出 Codex，再退出并重新打开 Codex SlimBar，选择需要的模式。", ["取消", "退出 Codex SlimBar"]) == 1 {
             NSApp.terminate(nil)
         }
     }
@@ -245,7 +245,7 @@ final class PackagedSession {
         if launching || codex?.isTerminated == false {
             ask("本地代理已停止", "Codex 可能无法连接。请保存工作，按 ⌘Q 退出 Codex，再从「应用程序」正常打开以恢复原连接。")
         } else {
-            ask("本地代理意外退出", "请检查 8081 端口是否被占用，以及 ~/.local/state/codex-slim 目录的访问权限，然后重新打开 Codex Slim。")
+            ask("本地代理意外退出", "请检查 8081 端口是否被占用，以及 ~/.local/state/codex-slim 目录的访问权限，然后重新打开 Codex SlimBar。")
         }
         NSApp.terminate(nil)
     }

@@ -173,7 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .withSymbolConfiguration(config)
             b.imagePosition = .imageLeading
         }
-        var tip = "Codex Slim · " + c.title
+        var tip = "Codex SlimBar · " + c.title
         if s.hasData { tip += "\n今日少传 " + compactVolume(s.usage.today.before - s.usage.today.after) }
         if s.loaded {
             let last = s.savingSummary
@@ -234,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         option("放大面板文字", #selector(changeSize), checked: large)
         menu.addItem(.separator())
         #if PACKAGED
-        option("退出 Codex Slim", #selector(hideBar))
+        option("退出 Codex SlimBar", #selector(hideBar))
         #else
         if managed {
             option("重启代理…", #selector(restartProxy))

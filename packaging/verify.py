@@ -18,6 +18,7 @@ def audit(bundle):
     info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
     assert info["CFBundleIdentifier"] == "local.codex-slim.desktop"
     assert info["CFBundleShortVersionString"] == (SOURCE / "packaging/VERSION").read_text().strip()
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Codex SlimBar"
     assert info["LSMinimumSystemVersion"] == "13.0"
     subprocess.run(["codesign", "--verify", "--strict", "--deep", bundle], check=True)
     binary = bundle / "Contents/MacOS/CodexSlim"
@@ -108,5 +109,5 @@ def verify(bundle):
 
 if __name__ == "__main__":
     if not __debug__ or len(sys.argv) != 2:
-        sys.exit("Use: python3.12 -IB packaging/verify.py /path/to/Codex Slim.app")
+        sys.exit("Use: python3.12 -IB packaging/verify.py /path/to/Codex SlimBar.app")
     verify(Path(sys.argv[1]).resolve())

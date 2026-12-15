@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Codex Slim HTTP addon and shared image policy.
+"""Codex SlimBar HTTP addon and shared image policy.
 
 Load codex_slim_ws.py alongside this file for WebSocket requests. The default
 recent policy keeps the last two image-bearing groups per source. It never

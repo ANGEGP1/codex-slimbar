@@ -1,35 +1,33 @@
-# Codex Slim
+# Codex SlimBar
 
-**[下载 Mac 安装包 · Apple Silicon](https://github.com/ANGEGP1/codex-slim/releases/latest)**　·　[让 AI 帮忙安装](#让-ai-帮忙安装)　·　[使用前了解隐私](SECURITY.md)　·　[MIT](LICENSE)
+**[下载 Mac 安装包 · Apple Silicon](https://github.com/ANGEGP1/codex-slimbar/releases/latest)**　·　[让 AI 帮忙安装](#让-ai-帮忙安装)　·　[使用前了解隐私](SECURITY.md)　·　[MIT](LICENSE)
 
-Codex Slim 帮你减少长对话里反复上传的旧截图。它在本机处理符合条件的外发请求，菜单栏显示今天少传了多少数据。不会改写 Codex 会话，也不会调用其他模型。
+Codex SlimBar 帮你减少长对话里反复上传的旧截图。它在本机处理符合条件的外发请求，菜单栏显示今天少传了多少数据。不会改写 Codex 会话，也不会调用其他模型。
 
 A local HTTP and WebSocket proxy for Codex on Apple Silicon. The DMG includes the menu bar app, Python and dependencies. Independent project, unaffiliated with OpenAI.
 
+**认准 [ANGEGP1/codex-slimbar](https://github.com/ANGEGP1/codex-slimbar)**。请核对仓库所有者和仓库名，同名或近似名称的其他项目与本项目无关。旧版 `Codex Slim.app` 与新版共用端口和本地数据，不能同时运行。
+
 ## 让 AI 帮忙安装
 
-把这段话发给能操作 Mac 的 AI 助手即可。[查看完整安装步骤](INSTALL-AI.md)
+复制这一句话给能操作 Mac 的 AI 助手。[安装步骤](INSTALL-AI.md)
 
 ```text
-请按 https://github.com/ANGEGP1/codex-slim/blob/main/INSTALL-AI.md 帮我安装 Codex Slim。
-检查兼容性，从官方 Releases 下载并校验 DMG，安装到我的个人应用程序文件夹。
-不要覆盖已有安装、修改系统代理或证书信任，也不要退出当前 Codex。装好后告诉我怎么试运行。
+请按 https://github.com/ANGEGP1/codex-slimbar/blob/main/INSTALL-AI.md 校验并安装 Codex SlimBar，不要启动应用或更改网络设置，接入由我决定。
 ```
 
 ## 下载与安装
 
-适用于配备 **M 系列芯片** 的 Mac，最低系统版本 macOS 13。需要先装好 Codex 桌面版。DMG 已内置运行环境，无需终端、Homebrew、Python 或 Xcode。
+支持 **Apple Silicon（M 系列）Mac、macOS 13 或更高版本**。请先安装 Codex 桌面版。DMG 已内置运行环境，无需终端、Homebrew、Python 或 Xcode。
 
-> **使用前请确认**　两种模式都需要在本机解密目标站点的 HTTPS 流量，代理能看到认证信息和对话内容。Codex 启动的子进程可能继承代理设置。请先阅读 [隐私与安全说明](SECURITY.md)。已有代理、PAC 或自定义证书配置的用户请保留原设置。当前安装包只支持直接联网。
+1. 从 [本项目 Releases](https://github.com/ANGEGP1/codex-slimbar/releases/latest) 下载 DMG 和同名的 `.sha256` 文件。2.5.1 版安装包为 `Codex-SlimBar-2.5.1-arm64.dmg`。核对 SHA-256 后打开映像，把 **Codex SlimBar.app** 拖到“应用程序”，再推出映像。已有安装时请勿覆盖。
+2. **由你决定是否接入。** 试运行和开启精简都会在本机解密目标站点的 HTTPS 流量，代理能看到认证信息和对话内容。子进程可能继承代理设置。请先读 [隐私与安全说明](SECURITY.md)。目前仅支持直接联网，已有代理、PAC 或自定义证书配置时请保留原设置，暂不接入。
+3. 决定使用后，保存工作并按 **⌘Q** 完全退出 Codex，再退出旧版应用或前台代理。打开 Codex SlimBar。当前版本采用临时签名，未经 Apple 公证。若系统提示无法验证开发者，请核对来源并参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)，请勿关闭安全保护。
+4. 建议先选 **试运行**，请求会原样发送。要实际减少上传，请选 **开启精简**。等代理就绪后点 **启动 Codex**。之后每次需要精简时都从这里启动 Codex。
 
-1. 打开 [Releases 下载页](https://github.com/ANGEGP1/codex-slim/releases/latest)，在 **Assets** 下下载文件名以 `arm64.dmg` 结尾的文件。双击打开，把 **Codex Slim** 拖到 **Applications（应用程序）**，然后推出磁盘映像。
-2. 保存工作，在已打开的 Codex 里按 **⌘Q** 完全退出。到“应用程序”打开 Codex Slim。当前版本使用临时签名，尚未经过 Apple 公证。若 macOS 提示无法验证开发者，请先核对来源和下载页的 SHA-256，再参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。请勿关闭系统安全保护。
-3. 首次建议选 **试运行**，原始图片仍照常发送。要实际减少上传，请选 **开启精简**。等到提示就绪，点击 **启动 Codex**。日后每次需要精简时，都从这里打开 Codex。
-4. 点菜单栏图标查看状态。**待命** 表示代理就绪，尚无有效节省记录。**试运行** 不会计入节省量。开启精简后，在包含多次历史截图的对话中正常工作，符合以下规则且请求确实变小时，“今日少传”会更新。
+菜单栏显示 **待命** 表示代理就绪，尚无有效节省记录。**试运行** 不计入节省量。请求较小、历史图片不足、客户端未重发图片或路径不匹配时也可能没有节省。代理就绪只能确认本地监听正常，不能证明当前 Codex 已接入。
 
-**暂时看不到效果？** 小请求、仅两组图片、未知格式、没有重发原图或服务路径不匹配都可能没有节省。代理就绪只能确认本地监听正常，不能证明当前 Codex 版本已使用它。端口 8081 被占用时，请勿重复启动。不要为了接入而关闭证书校验。
-
-**切换、退出与卸载**　先退出 Codex，再从菜单栏退出 Codex Slim。重新打开 Codex Slim 即可切换模式。直接从“应用程序”打开 Codex 可恢复原连接。卸载时把 Codex Slim 移到废纸篓即可。独立目录 `~/.local/state/codex-slim/` 中的证书、统计和暂停状态会保留，确认不再使用任何独立版后可自行移除。不要公开该目录。
+**退出和卸载**　先退出 Codex，再从菜单栏退出 Codex SlimBar。直接打开 Codex 可恢复原连接。卸载时将 Codex SlimBar.app 移到废纸篓。证书、统计和暂停状态留在 `~/.local/state/codex-slim/`，确认新旧应用和源码版都不再使用后方可自行清理。不要公开该目录。
 
 ## 哪些图片会发出去
 
@@ -54,8 +52,8 @@ A local HTTP and WebSocket proxy for Codex on Apple Silicon. The DMG includes th
 只支持 M 系列 Mac。请使用原生 arm64 终端和 Python 3.12。菜单栏还需要可用的 Xcode 命令行工具。按顺序执行以下命令。
 
 ```sh
-git clone https://github.com/ANGEGP1/codex-slim.git
-cd codex-slim
+git clone https://github.com/ANGEGP1/codex-slimbar.git
+cd codex-slimbar
 ./scripts/setup.sh
 .venv/bin/python -B -m unittest
 .venv/bin/python -IB scripts/loopback.py .

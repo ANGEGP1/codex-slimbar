@@ -1,5 +1,5 @@
 #!/usr/bin/env python3.12
-"""Read a Codex Slim image by content ID from the active thread only.
+"""Read a Codex SlimBar image by content ID from the active thread only.
 
 No database and no persistent image library. Index offsets in memory on demand.
 Only explicit get/preview commands write private display files to the OS temp dir.

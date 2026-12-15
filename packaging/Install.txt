@@ -1,13 +1,15 @@
-Codex Slim · Apple Silicon Mac · macOS 13 或更高
+Codex SlimBar · Apple Silicon Mac · macOS 13 或更高版本
 
-1. 把 Codex Slim 拖到 Applications（应用程序），然后推出本磁盘映像。
-2. 保存工作，按 ⌘Q 完全退出已打开的 Codex。打开刚刚复制的 Codex Slim。
-3. 选择「试运行」或「开启精简」，等待代理就绪，点「启动 Codex」。
+请核对项目来源，避免下载同名软件。
+https://github.com/ANGEGP1/codex-slimbar/releases
 
-试运行仍发送原图。开启精简后，对符合条件且达到 5 MB 的请求，用户带图消息与工具截图各留最近两组。早期图片的细节可能需要重新提供。
+1. 将 Codex SlimBar.app 拖到 Applications（应用程序），然后推出磁盘映像。已有安装时请勿覆盖。
+2. 是否接入由你决定。试运行和开启精简都会在本机解密目标站点的 HTTPS 流量，代理可以看到认证信息和对话内容。已有代理、PAC 或专用证书配置时，请保留原设置，暂不接入。
+3. 决定使用后，请保存工作并按 ⌘Q 完全退出 Codex。先退出旧版 Codex Slim.app 或源码版代理，再打开 Codex SlimBar。新旧应用不能同时运行。
+4. 选择“试运行”或“开启精简”，等待代理就绪，点“启动 Codex”。代理设置仅传给从这里启动的 Codex，子进程可能继承设置。
 
-两种模式都需要在本机解密目标站点的 HTTPS 流量，代理能看到登录凭据和对话内容。仅对从这里启动的 Codex 和可能继承设置的子进程生效。不修改系统代理或证书信任。已有代理、PAC 或专用证书配置时，请保留原有设置，暂不接入。
+试运行发送原包。开启精简后，符合条件且达到 5 MB 的请求会保留最近两组用户上传和最近两组工具截图。更早的图片可能需要重新提供。
 
-停止使用时先退出 Codex，再通过菜单栏退出 Codex Slim。之后正常打开 Codex 即可。卸载时将 Codex Slim 移到废纸篓。专用证书与统计留在 ~/.local/state/codex-slim，确认不再使用独立版后可自行移除该目录。不要分享里面的文件。
+先退出 Codex，再从菜单栏退出 Codex SlimBar。直接重开 Codex 即可恢复原连接。卸载时将应用移到废纸篓。证书和统计仍在 ~/.local/state/codex-slim/，不要公开此目录。
 
-此版本使用本机临时签名，未获 Apple 公证。仅在确认来自项目的 GitHub Releases 且信任源码时打开。若系统无法验证开发者，请参阅 Apple 官方说明 https://support.apple.com/zh-cn/102445 。不要关闭系统安全保护。
+本版本使用临时签名，未经 Apple 公证。请核对下载来源和 SHA-256。若系统无法验证开发者，请参阅 https://support.apple.com/zh-cn/102445 ，不要关闭系统安全保护。
