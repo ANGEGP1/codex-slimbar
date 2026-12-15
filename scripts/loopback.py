@@ -125,7 +125,8 @@ def run(src, tmp, origin, apply):
                SLIM_HOSTS=HOST, SLIM_MIN_BYTES=str(LIMIT), SLIM_MODE="recent",
                SLIM_LOG=str(logs), SLIM_DRY_RUN="0" if apply else "1",
                SLIM_RUNTIME=str(marker), SLIM_PAUSE_FILE=str(tmp / "PAUSE"))
-    args = [Path(sys.executable).with_name("mitmdump"), "-q", "--listen-host", HOST,
+    args = [sys.executable, "-IB", "-c", "from mitmproxy.tools.main import mitmdump; mitmdump()",
+            "-q", "--listen-host", HOST,
             "--listen-port", str(port), "--set", f"confdir={tmp / 'conf'}",
             "-s", src / "codex_slim.py", "-s", src / "codex_slim_ws.py", "-s", src / "scripts/standalone.py"]
     proc = subprocess.Popen(args, cwd=tmp, env=env)

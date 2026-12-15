@@ -32,3 +32,68 @@ jobs:
         run: |
           ./bar/build.sh
           ./bar/tests/run.sh
+
+  package:
+    name: Build & test the Apple Silicon DMG
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release macOS v')
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Build, verify and test the packaged runtime
+        run: ./packaging/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-dmg
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  publish:
+    name: Publish verified DMG and SHA-256
+    needs: [test, package]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, 'Release macOS v')
+    permissions:
+      contents: write
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mac-dmg
+      - name: Publish assets from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          [[ "$MESSAGE" =~ ^Release\ macOS\ v([0-9]+\.[0-9]+\.[0-9]+)([[:space:]]|$) ]]
+          version="${BASH_REMATCH[1]}"
+          dmg="Codex-Slim-$version-arm64.dmg"
+          test -f "$dmg"
+          test -f "$dmg.sha256"
+          test "$(sha256sum "$dmg")" = "$(cat "$dmg.sha256")"
+          cat > notes.md <<'NOTES'
+          ## Apple Silicon Mac · macOS 13+
+
+          1. 下载下方 **arm64.dmg**，双击打开，把 **Codex Slim** 拖到 **Applications**。无需安装 Python 或 Xcode。
+          2. 按 ⌘Q 退出 Codex，从应用程序打开 Codex Slim。选择“试运行”或“开启精简”，然后点“启动 Codex”。
+          3. 停止使用时先退出 Codex，再退出 Codex Slim。直接重新打开 Codex 即可恢复原连接。
+
+          仅支持直接联网。已有代理、PAC 或自定义证书时请保留原设置。两种模式都会在本机解密目标站点的 HTTPS 流量，可能看到对话和认证信息。开启精简会从大请求中移除部分历史图片，可能影响对早期图片的理解。
+
+          采用临时签名，尚未经过 Apple 公证。请核对下载来源和 SHA-256。若提示无法验证开发者，请参阅 [Apple 官方说明](https://support.apple.com/zh-cn/102445)。请勿关闭系统安全保护。
+          NOTES
+          printf '\n[使用与隐私说明](https://github.com/%s/blob/%s/SECURITY.md)\n\n```\n%s\n```\n' "$GH_REPO" "$GITHUB_SHA" "$(cat "$dmg.sha256")" >> notes.md
+          gh release create "v$version" "$dmg" "$dmg.sha256" --target "$GITHUB_SHA" --title "Codex Slim $version · Apple Silicon" --notes-file notes.md

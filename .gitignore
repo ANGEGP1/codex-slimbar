@@ -56,3 +56,9 @@ runtime.json
 *.orig.*
 *.lock.tmp
 *.local
+
+# Desktop release builds
+/dist/
+*.dmg
+*.iconset/
+*.icns

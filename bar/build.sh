@@ -28,8 +28,8 @@ cat > "$bundle/Contents/Info.plist" <<PL
   <key>CFBundleIdentifier</key><string>$identifier</string>
   <key>CFBundleName</key><string>CodexSlimBar</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>2.4.0</string>
-  <key>CFBundleVersion</key><string>11</string>
+  <key>CFBundleShortVersionString</key><string>2.5.0</string>
+  <key>CFBundleVersion</key><string>12</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>

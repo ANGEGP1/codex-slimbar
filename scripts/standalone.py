@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PORT = 8081
 MIN_BYTES = 5_000_000
 _marker = None
+_owner_loop = None
 
 
 def check_platform():
@@ -43,12 +45,27 @@ def running():
     """Called after mitmproxy binds its sockets, including on addon reload."""
     from mitmproxy import ctx
 
-    global _marker
+    global _marker, _owner_loop
     addresses = ctx.master.addons.get("proxyserver").listen_addrs()
     port = ctx.options.listen_port
     if not addresses or any(tuple(addr[:2]) != ("127.0.0.1", port) for addr in addresses):
         ctx.master.shutdown()
         raise RuntimeError("Expected a loopback-only proxy listener")
+    if os.environ.get("CODEX_SLIM_DESKTOP") == "1":
+        # The menu app holds the write end. EOF also handles a forced app exit.
+        if not stat.S_ISFIFO(os.fstat(0).st_mode):
+            ctx.master.shutdown()
+            raise RuntimeError("Expected the desktop app's lifecycle pipe")
+        loop = asyncio.get_running_loop()
+        master = ctx.master
+
+        def check_parent():
+            if not os.read(0, 1):
+                loop.remove_reader(0)
+                master.shutdown()
+
+        loop.add_reader(0, check_parent)
+        _owner_loop = loop
     target = Path(os.environ["SLIM_RUNTIME"])
     state = {"pid": os.getpid(), "port": port, "dry_run": os.environ["SLIM_DRY_RUN"] == "1",
              "min_bytes": int(os.environ["SLIM_MIN_BYTES"])}
@@ -64,6 +81,10 @@ def running():
 
 
 def done():
+    global _owner_loop
+    if _owner_loop is not None:
+        _owner_loop.remove_reader(0)
+        _owner_loop = None
     # Never remove another launcher's replacement marker.
     if _marker is None:
         return

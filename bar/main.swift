@@ -14,6 +14,29 @@ func codexIsOpen() -> Bool {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    #if PACKAGED
+    private let session = PackagedSession(directory: base)
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        session.shouldQuit()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if item != nil && !popup.isShown && sender.modalWindow == nil { showPanel() }
+        return false
+    }
+
+    @objc private func launchCodex() {
+        popup.performClose(nil)
+        session.openCodex()
+    }
+
+    @objc private func switchMode() {
+        popup.performClose(nil)
+        session.changeMode()
+    }
+    #endif
+
     private let io = DispatchQueue(label: "local.codex-slim.bar.read", qos: .utility)
     private let monitor = Monitor(base, standalone: !managed)
     private let panel = SlimPanel()
@@ -32,6 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var large: Bool { UserDefaults.standard.bool(forKey: "largeText") }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        #if PACKAGED
+        guard session.start() else {
+            NSApp.terminate(nil)
+            return
+        }
+        #endif
         guard !managed || codexIsOpen() else {
             NSApp.terminate(nil)
             return
@@ -101,13 +130,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let reader = monitor
         let previous = change == .events ? latest : nil
         io.async { [weak self] in
-            let next = reader.read(updating: previous)
+            let result = reader.read(updating: previous)
             DispatchQueue.main.async {
                 guard let self, !self.hidden else { return }
                 self.reading = false
                 let pending = self.pending
                 self.pending = nil
                 if self.revision == expectedRevision {
+                    #if PACKAGED
+                    let next = self.session.accept(result)
+                    #else
+                    let next = result
+                    #endif
                     let changed = next.hasDisplayChange(from: self.latest)
                     let detailsChanged = self.popup.isShown && self.panel.expanded
                         && next.healthText != self.latest.healthText
@@ -190,16 +224,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             row.state = checked ? .on : .off
         }
         let amount = UserDefaults.standard.bool(forKey: "showAmount")
+        #if PACKAGED
+        option("启动 Codex", #selector(launchCodex))
+        option("切换模式…", #selector(switchMode))
+        menu.addItem(.separator())
+        #endif
         option("显示今日节省比例", #selector(usePercent), checked: !amount)
         option("显示今日节省流量", #selector(useAmount), checked: amount)
         option("放大面板文字", #selector(changeSize), checked: large)
         menu.addItem(.separator())
+        #if PACKAGED
+        option("退出 Codex Slim", #selector(hideBar))
+        #else
         if managed {
             option("重启代理…", #selector(restartProxy))
             option("隐藏至下次启动 Codex", #selector(hideBar))
         } else {
             option("退出菜单栏", #selector(hideBar))
         }
+        #endif
         menu.popUp(
             positioning: nil, at: NSPoint(x: 0, y: source.isFlipped ? source.bounds.height : 0), in: source)
     }
@@ -225,6 +268,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func changePause() {
+        #if PACKAGED
+        guard session.owns(latest) else { refresh(); return }
+        #endif
         guard latest.canTogglePause else { return }
         let file = base.appendingPathComponent("PAUSE")
         // Do not invert a change made after the last observed state.
