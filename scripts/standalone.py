@@ -1,0 +1,112 @@
+"""Launch the isolated foreground proxy, or report its lifecycle as a mitmproxy addon."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import stat
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PORT = 8081
+MIN_BYTES = 5_000_000
+_marker = None
+
+
+def check_platform():
+    if (sys.platform != "darwin" or platform.machine() != "arm64"
+            or int(platform.mac_ver()[0].split(".")[0]) < 13 or sys.version_info[:2] != (3, 12)):
+        raise SystemExit("Requires macOS 13+ and native arm64 Python 3.12. Check Rosetta settings.")
+
+
+def prepare_state(home):
+    # Avoid following a symlink into another user's files, including when a
+    # previous install left a writable directory in one of the parent paths.
+    root = home / ".local/state/codex-slim"
+    ca = root / "mitmproxy"
+    for directory in (root.parent.parent, root.parent, root, root / "logs", ca):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        forbidden = 0o022 if directory in root.parents else 0o077
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & forbidden:
+            raise SystemExit(f"Unsafe {directory.name} directory. Check owner, permissions and symlinks.")
+    for entry in ca.iterdir():
+        if entry.name in {"config.yaml", "config.yml"} or entry.is_symlink():
+            raise SystemExit("Unexpected configuration or symlink in the dedicated CA directory.")
+    return root
+
+
+def running():
+    """Called after mitmproxy binds its sockets, including on addon reload."""
+    from mitmproxy import ctx
+
+    global _marker
+    addresses = ctx.master.addons.get("proxyserver").listen_addrs()
+    port = ctx.options.listen_port
+    if not addresses or any(tuple(addr[:2]) != ("127.0.0.1", port) for addr in addresses):
+        ctx.master.shutdown()
+        raise RuntimeError("Expected a loopback-only proxy listener")
+    target = Path(os.environ["SLIM_RUNTIME"])
+    state = {"pid": os.getpid(), "port": port, "dry_run": os.environ["SLIM_DRY_RUN"] == "1",
+             "min_bytes": int(os.environ["SLIM_MIN_BYTES"])}
+    tmp = tempfile.NamedTemporaryFile("w", dir=target.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(state, tmp)
+            inode = os.fstat(tmp.fileno()).st_ino
+        os.replace(tmp.name, target)
+        _marker = (target, inode)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def done():
+    # Never remove another launcher's replacement marker.
+    if _marker is None:
+        return
+    target, inode = _marker
+    try:
+        if target.lstat().st_ino == inode:
+            target.unlink()
+    except FileNotFoundError:
+        pass
+
+
+def main():
+    check_platform()
+    parser = argparse.ArgumentParser(description="Codex Slim for Apple Silicon", allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="check the interpreter without starting the proxy")
+    mode.add_argument("--dry-run", action="store_true", help="preview only (default)")
+    mode.add_argument("--apply", action="store_true", help="apply verified reductions")
+    args = parser.parse_args()
+    if args.check:
+        return
+    from mitmproxy.tools.main import mitmdump
+
+    os.umask(0o077)
+    root = prepare_state(Path.home())
+    for key in list(os.environ):
+        if key.startswith("SLIM_"):
+            del os.environ[key]
+    os.environ.update(SLIM_LOG=str(root / "logs/events.jsonl"), SLIM_RUNTIME=str(root / "runtime.json"),
+                      SLIM_PAUSE_FILE=str(root / "PAUSE"), SLIM_MODE="recent",
+                      SLIM_MIN_BYTES=str(MIN_BYTES), SLIM_DRY_RUN="0" if args.apply else "1",
+                      SLIM_VERIFY="1")
+    print(f"Codex Slim · 127.0.0.1:{PORT} · {'apply' if args.apply else 'dry run'}", flush=True)
+    return mitmdump([
+        "--listen-host", "127.0.0.1", "--listen-port", str(PORT), "--mode", "regular",
+        "--set", "connection_strategy=lazy", "--set", "ssl_insecure=false",
+        "--set", f"confdir={root / 'mitmproxy'}", "--set", "flow_detail=0",
+        "--set", "termlog_verbosity=warn",
+        "--allow-hosts", r"^(chatgpt\.com|chat\.openai\.com)(:443)?$",
+        "-s", str(ROOT / "codex_slim.py"), "-s", str(ROOT / "codex_slim_ws.py"),
+        "-s", str(Path(__file__).resolve()),
+    ])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

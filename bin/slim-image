@@ -1,0 +1,278 @@
+#!/usr/bin/env python3.12
+"""Read a Codex Slim image by content ID from the active thread only.
+
+No database and no persistent image library. Index offsets in memory on demand.
+Only explicit get/preview commands write private display files to the OS temp dir.
+Old exports are pruned on the next export. Use clean to remove them immediately.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+import time
+from typing import NamedTuple
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+ID = re.compile(r"[0-9a-f]{16}")
+UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+FORMATS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp", "GIF": "gif"}
+MAX_PREVIEW = 9
+MAX_IMAGE_BYTES = 32 << 20
+MAX_PIXELS = 40_000_000
+MAX_RECORD_BYTES = 96 << 20  # A JSONL record can contain several images.
+EXPORT_NAME = re.compile(r"(?:get|preview)-[0-9a-f]{16}\.(?:png|jpg|webp|gif)")
+
+
+class Unavailable(Exception):
+    pass
+
+
+class Entry(NamedTuple):
+    digest: str
+    offset: int
+    slot: int
+    label: str
+
+
+def current_thread():
+    thread = os.environ.get("CODEX_THREAD_ID", "")
+    if not UUID.fullmatch(thread):
+        raise Unavailable("无法确认当前 Codex 会话。")
+    return thread
+
+
+def session_file(thread):
+    home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
+    root = (home / "sessions").resolve()
+    paths = list(root.glob(f"????/??/??/rollout-*-{thread}.jsonl"))
+    if len(paths) != 1 or paths[0].resolve() != paths[0] or not paths[0].is_file():
+        raise Unavailable("当前会话没有唯一可用的本地记录。")
+    fd = os.open(paths[0], os.O_RDONLY | os.O_NOFOLLOW)
+    return os.fdopen(fd, "rb")
+
+
+def image_group(record):
+    """Inspect actual image slots only. Never interpret text, instructions or paths."""
+    if not isinstance(record, dict) or record.get("type") != "response_item":
+        return None, []
+    item = record.get("payload")
+    if not isinstance(item, dict):
+        return None, []
+    kind, role = item.get("type"), item.get("role")
+    if kind == "message" and role in ("user", "tool"):
+        source = "用户上传" if role == "user" else "工具"
+        items = item.get("content")
+    elif isinstance(kind, str) and kind.endswith("_call_output"):
+        source, items = "工具", item.get("output")
+    else:
+        return None, []
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, list):
+        return None, []
+    return source, [i["image_url"] for i in items if isinstance(i, dict)
+                    and i.get("type") in ("input_image", "image_url", "computer_screenshot")
+                    and isinstance(i.get("image_url"), str)
+                    and i["image_url"].startswith("data:image/")]
+
+
+def decode(url):
+    # Bound the input before copying, removing line breaks or decoding it.
+    if len(url) > MAX_IMAGE_BYTES * 3 // 2 + 512:
+        raise ValueError("Image data URL too long")
+    head, sep, encoded = url.partition(",")
+    if not sep or not head.endswith(";base64") or not encoded.isascii():
+        raise ValueError()
+    encoded = encoded.translate({ord(c): None for c in " \r\n\t"})
+    if len(encoded) > 4 * ((MAX_IMAGE_BYTES + 2) // 3):
+        raise ValueError("Image payload too long")
+    raw = base64.b64decode(encoded, validate=True)
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise ValueError("Image payload too long")
+    return raw
+
+
+def inspect_image(data):
+    with Image.open(io.BytesIO(data), formats=tuple(FORMATS)) as im:
+        if im.width * im.height > MAX_PIXELS:
+            raise ValueError("Image too large")
+        return im.width, im.height, FORMATS[im.format]
+
+
+def record_line(f):
+    """Skip an oversized record in chunks without confusing its tail for a new row."""
+    line = f.readline(MAX_RECORD_BYTES + 1)
+    if len(line) <= MAX_RECORD_BYTES:
+        return line
+    while line and not line.endswith(b"\n"):
+        line = f.readline(64 << 10)
+    return b"\n"
+
+
+def build_index(f, thread):
+    meta = json.loads(record_line(f))
+    if meta.get("type") != "session_meta" or meta["payload"].get("id") != thread:
+        raise Unavailable("会话标识不匹配。")
+    counts = {"用户上传": 0, "工具": 0}
+    entries = []
+    end = os.fstat(f.fileno()).st_size
+    while f.tell() < end:
+        offset = f.tell()
+        line = record_line(f)
+        if not line:
+            break
+        if b"data:image/" not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            continue  # The last line can still be in flight.
+        source, urls = image_group(record)
+        if not urls:
+            continue
+        counts[source] += 1
+        # Session time is a local selection hint only, never part of the wire ID.
+        when = ""
+        try:
+            stamp = datetime.datetime.fromisoformat(record.get("timestamp", ""))
+            when = stamp.astimezone().strftime("%Y-%m-%d %H:%M  ")
+        except (ValueError, TypeError, OSError, OverflowError):
+            pass
+        for slot, url in enumerate(urls):
+            try:
+                raw = decode(url)
+                w, h, _ = inspect_image(raw)
+            except (ValueError, OSError, SyntaxError, OverflowError, Image.DecompressionBombError):
+                continue
+            digest = hashlib.sha256(raw).hexdigest()
+            label = f"{source}{counts[source]} 第{slot+1}/{len(urls)}张  {w}×{h}"
+            entries.append(Entry(digest, offset, slot, when + label))
+    return entries
+
+
+def read_original(f, index, key):
+    entries = [e for e in index if e.digest.startswith(key)]
+    if not entries:
+        raise Unavailable("此编号在当前会话中没有可用原图。请核对编号或重新提供图片。")
+    if len({e.digest for e in entries}) != 1:
+        raise Unavailable("编号冲突，已拒绝回读。")
+    entry = entries[-1]
+    f.seek(entry.offset)
+    _, urls = image_group(json.loads(record_line(f)))
+    raw = decode(urls[entry.slot])
+    if hashlib.sha256(raw).hexdigest() != entry.digest:
+        raise Unavailable("记录已变化，已取消回读。")
+    return raw
+
+
+def preview(f, index, keys):
+    # A compact labelled sheet, never a new screenshot or an unlabelled guess.
+    cols = min(3, len(keys))
+    sheet = Image.new("RGB", (cols * 256, ((len(keys)+cols-1)//cols)*192), "#eef1f5")
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default(size=16)
+    for n, key in enumerate(keys):
+        x, y = (n % cols)*256, (n // cols)*192
+        raw = read_original(f, index, key)
+        with Image.open(io.BytesIO(raw), formats=tuple(FORMATS)) as im:
+            im.thumbnail((242, 150))
+            tile = ImageOps.exif_transpose(im).convert("RGBA")
+            sheet.paste(tile, (x+(256-tile.width)//2, y+6+(150-tile.height)//2), tile)
+        draw.text((x+128, y+174), key, font=font, fill="#142538", anchor="mm")
+    out = io.BytesIO()
+    sheet.save(out, "JPEG", quality=82, optimize=True)
+    return out.getvalue()
+
+
+def export_folder(thread):
+    folder = Path(tempfile.gettempdir()).resolve() / f"codex-slim-{os.getuid()}-{thread}"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Unavailable("临时目录权限不安全。")
+    return folder
+
+
+def clean_exports(folder, expired_only=False):
+    # Only the helper's own exports in this thread. No source files are touched.
+    removed = 0
+    cutoff = time.time() - 3600
+    for path in folder.iterdir():
+        if not EXPORT_NAME.fullmatch(path.name):
+            continue
+        try:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid():
+                if not expired_only or info.st_mtime < cutoff:
+                    path.unlink()
+                    removed += 1
+        except FileNotFoundError:
+            pass
+    return removed
+
+
+def display_file(thread, name, data):
+    folder = export_folder(thread)
+    clean_exports(folder, expired_only=True)
+    dest = folder / name
+    tmp = tempfile.NamedTemporaryFile(dir=folder, delete=False)
+    try:
+        with tmp:
+            tmp.write(data)
+        os.replace(tmp.name, dest)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    return dest
+
+
+def main():
+    parser = argparse.ArgumentParser(description="按编号查看当前 Codex 会话的历史图。")
+    parser.add_argument("action", choices=("list", "preview", "get", "clean"),
+                        help="clean 仅清理本会话的临时导出文件")
+    parser.add_argument("ids", nargs="*", help="list 列出的 16 位图片编号")
+    args = parser.parse_args()
+    keys = args.ids
+    if any(not ID.fullmatch(k) for k in keys):
+        raise Unavailable("图片编号应为 16 位小写十六进制。")
+    if ((args.action in ("list", "clean") and keys) or (args.action == "get" and len(keys) != 1)
+            or (args.action == "preview" and not 1 <= len(keys) <= MAX_PREVIEW)):
+        raise Unavailable("用法为 list、get ID、preview ID [ID ...] 或 clean，每次最多预览 9 张。")
+    thread = current_thread()
+    if args.action == "clean":
+        print(f"已清理本会话的 {clean_exports(export_folder(thread))} 个临时导出文件。")
+        return
+    with session_file(thread) as f:
+        index = build_index(f, thread)
+        if args.action == "list":
+            for e in index:
+                print(e.digest[:16], e.label)
+            return
+        if args.action == "get":
+            data = read_original(f, index, keys[0])
+            name = f"get-{keys[0]}." + inspect_image(data)[2]
+        else:
+            data = preview(f, index, keys)
+            token = hashlib.sha256(" ".join(keys).encode()).hexdigest()[:16]
+            name = f"preview-{token}.jpg"
+        print(display_file(thread, name, data))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Unavailable as exc:
+        sys.exit(str(exc))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError, SyntaxError, OverflowError,
+            RecursionError, Image.DecompressionBombError):
+        sys.exit("图片或会话记录当前不可读，未返回其他图片。")
